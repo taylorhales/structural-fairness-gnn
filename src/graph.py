@@ -1,0 +1,235 @@
+"""Build the admission-similarity graph and the structural groups used in the audit.
+
+Usage (from the repo root, after cohort.py):
+    python src/graph.py --demo
+    python src/graph.py --source clinical --kappa 1.0
+
+Graph: each admission is a node. Edge weight w_ij = exp(-d(x_i, x_j)^2 / sigma^2),
+Gaussian kernel over Euclidean distance, then sparsified to the top kappa% of all
+possible pairs. sigma defaults to the median pairwise distance
+(the "median heuristic"), which keeps weights in a usable range; --sigma std is the
+alternative. Keeping the top kappa% of pairs is unaffected by sigma (it's monotone),
+but the weights the GNN sees are.
+
+Edge-feature sources (--source):
+    clinical      diagnoses + labs + medications + length of stay (default)
+    labs          abnormal-lab flags only
+    demographics  age, sex, race group (comparison condition only)
+
+Outputs go to <work_dir>/<demo|full>/graphs/<source>_k<kappa>/:
+    edges.npz       edge_index (2 x E, both directions) and edge_weight
+    nodes.parquet   per admission: degree, weighted degree, degree tertile,
+                    neighbor homophily, and per split k: n_train_neighbors_k, rarity_k
+    summary.json    graph statistics and the stratum counts for the dataset card
+"""
+
+import argparse
+import json
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import yaml
+
+
+# ---------------------------------------------------------------- edge features
+
+def edge_features(source: str, features: pd.DataFrame, meta: pd.DataFrame) -> np.ndarray:
+    if source == "labs":
+        cols = [c for c in features.columns if c.startswith("lab_")]
+        X = features[cols].to_numpy(dtype=np.float32)
+    elif source == "clinical":
+        cols = [c for c in features.columns if c.startswith(("dx_", "lab_", "med_"))]
+        X = features[cols].to_numpy(dtype=np.float32)
+        # Length of stay scaled to [0, 1] (capped at 30 days) so it doesn't swamp binaries.
+        los = np.clip(features["los_days"].to_numpy(dtype=np.float32) / 30.0, 0, 1)
+        X = np.hstack([X, los[:, None]])
+    elif source == "demographics":
+        age = (meta["age"].to_numpy(dtype=np.float32) - 18) / (91 - 18)
+        cats = pd.get_dummies(meta[["gender", "race_group"]].fillna("Missing"), dtype=np.float32)
+        X = np.hstack([age[:, None], cats.to_numpy()])
+    else:
+        raise ValueError(f"Unknown source: {source}")
+    return np.ascontiguousarray(X)
+
+
+# ---------------------------------------------------------------- graph building
+
+def sq_dists(Xa, X, sq_a, sq):
+    d = sq_a[:, None] + sq[None, :] - 2.0 * (Xa @ X.T)
+    return np.maximum(d, 0.0)
+
+
+def build_graph(X: np.ndarray, kappa: float, n_sample_pairs: int, block: int, seed: int,
+                sigma_rule: str = "median"):
+    """Gaussian-kernel graph keeping the top kappa% of all node pairs."""
+    n = X.shape[0]
+    sq = (X ** 2).sum(1)
+    rng = np.random.default_rng(seed)
+
+    # 1) Estimate sigma and the weight threshold from a random sample of pairs.
+    m = min(n_sample_pairs, n * (n - 1) // 2)
+    i = rng.integers(0, n, m)
+    j = rng.integers(0, n, m)
+    ok = i != j
+    i, j = i[ok], j[ok]
+    d_sample = np.sqrt(np.maximum(sq[i] + sq[j] - 2.0 * (X[i] * X[j]).sum(1), 0))
+    sigma = float(np.median(d_sample) if sigma_rule == "median" else d_sample.std()) or 1.0
+    w_sample = np.exp(-(d_sample ** 2) / sigma ** 2)
+    threshold = float(np.quantile(w_sample, 1 - kappa / 100.0))
+
+    # 2) Blockwise pass over the upper triangle, keeping pairs above the threshold.
+    rows, cols, wts = [], [], []
+    for start in range(0, n, block):
+        stop = min(start + block, n)
+        w = np.exp(-sq_dists(X[start:stop], X, sq[start:stop], sq) / sigma ** 2)
+        r, c = np.nonzero(w >= threshold)
+        keep = c > (r + start)                      # upper triangle only, no self-loops
+        rows.append(r[keep] + start)
+        cols.append(c[keep])
+        wts.append(w[r[keep], c[keep]])
+    rows, cols, wts = (np.concatenate(a) for a in (rows, cols, wts))
+
+    edge_index = np.vstack([np.concatenate([rows, cols]), np.concatenate([cols, rows])])
+    edge_weight = np.concatenate([wts, wts]).astype(np.float32)
+    info = {
+        "sigma_rule": sigma_rule,
+        "sigma": sigma,
+        "weight_threshold": threshold,
+        "target_density_pct": kappa,
+        "actual_density_pct": round(100.0 * len(rows) / max(n * (n - 1) / 2, 1), 4),
+    }
+    return edge_index, edge_weight, info
+
+
+# ---------------------------------------------------------------- node-level groups
+
+def rarity_for_split(meta: pd.DataFrame, split: pd.Series, cover: float) -> pd.Series:
+    """'rare' = least frequent CCSR categories covering ~`cover` of TRAIN admissions.
+
+    Computed from training admissions only, so test data never shapes the groups.
+    Categories that never appear in train are rare. Unmapped principal dx -> 'unmapped'.
+    """
+    train_cats = meta.loc[split == "train", "ccsr_category"].dropna()
+    counts = train_cats.value_counts()
+    counts = counts.sort_index().sort_values(kind="stable")      # deterministic tie order
+    cum = counts.cumsum() / len(train_cats)
+    rare = set(counts.index[cum <= cover])
+    cat = meta["ccsr_category"]
+    out = np.where(cat.isna(), "unmapped",
+                   np.where(cat.isin(rare) | ~cat.isin(counts.index), "rare", "common"))
+    return pd.Series(out, index=meta.index)
+
+
+def node_table(meta, splits, edge_index, edge_weight, cover):
+    n = len(meta)
+    src, dst = edge_index
+    nodes = pd.DataFrame({"hadm_id": meta["hadm_id"].values})
+    nodes["degree"] = np.bincount(src, minlength=n)
+    nodes["weighted_degree"] = np.bincount(src, weights=edge_weight, minlength=n)
+    # Rank first so ties (e.g. many isolated nodes) don't break the tertile cut.
+    nodes["degree_tertile"] = pd.qcut(nodes["weighted_degree"].rank(method="first"),
+                                      3, labels=["low", "mid", "high"]).astype(str)
+
+    # Label homophily per node: weighted share of neighbors with the same label.
+    # Diagnostic only (uses labels); never a model input.
+    y = meta["label"].to_numpy()
+    same = (y[src] == y[dst]).astype(float) * edge_weight
+    nodes["neighbor_label_homophily"] = np.divide(
+        np.bincount(src, weights=same, minlength=n), nodes["weighted_degree"].to_numpy(),
+        out=np.full(n, np.nan), where=nodes["weighted_degree"].to_numpy() > 0)
+
+    for col in [c for c in splits.columns if c.startswith("split_")]:
+        k = col.split("_")[1]
+        is_train = (splits[col].to_numpy() == "train")
+        nodes[f"n_train_neighbors_{k}"] = np.bincount(src, weights=is_train[dst].astype(float),
+                                                      minlength=n).astype(int)
+        nodes[f"rarity_{k}"] = rarity_for_split(meta, splits[col], cover).values
+    return nodes
+
+
+# ---------------------------------------------------------------- summary
+
+def summarize(meta, splits, nodes, edge_index, edge_weight, X, info, args):
+    n = len(meta)
+    src, dst = edge_index
+    upper = src < dst
+    y = meta["label"].to_numpy()
+    p = y.mean()
+    bs = meta["ccsr_body_system"].to_numpy()
+    both_mapped = pd.notna(bs[src[upper]]) & pd.notna(bs[dst[upper]])
+
+    # Largest group of admissions with identical edge-feature vectors. These form
+    # cliques at weight 1.0 and can absorb much of the edge budget.
+    _, dup_counts = np.unique(X, axis=0, return_counts=True)
+
+    # Power check: admissions and positives per degree tertile x rarity cell, split_0 test.
+    df = nodes.assign(label=y, split=splits["split_0"].values)
+    test = df[df["split"] == "test"]
+    cells = (test.groupby(["degree_tertile", "rarity_0"])["label"]
+                 .agg(admissions="size", positives="sum").reset_index())
+
+    deg = nodes["degree"]
+    return {
+        "source": args.source, "kappa": args.kappa, **info,
+        "nodes": int(n), "edges_undirected": int(upper.sum()),
+        "degree": {"mean": round(float(deg.mean()), 2), "median": float(deg.median()),
+                   "p10": float(deg.quantile(0.1)), "p90": float(deg.quantile(0.9)),
+                   "max": int(deg.max()), "isolated_nodes": int((deg == 0).sum())},
+        "largest_identical_feature_group": int(dup_counts.max()),
+        "edge_label_homophily": round(float((y[src[upper]] == y[dst[upper]]).mean()), 4)
+                                 if upper.any() else None,
+        "random_baseline_homophily": round(float(p ** 2 + (1 - p) ** 2), 4),
+        "edge_same_body_system": round(float((bs[src[upper]][both_mapped] ==
+                                              bs[dst[upper]][both_mapped]).mean()), 4)
+                                 if both_mapped.any() else None,
+        "rarity_split_0_all": nodes["rarity_0"].value_counts().to_dict(),
+        "split_0_test_cells": cells.to_dict(orient="records"),
+    }
+
+
+# ---------------------------------------------------------------- entry point
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--config", default="configs/paths.yaml")
+    ap.add_argument("--demo", action="store_true")
+    ap.add_argument("--source", default="clinical", choices=["clinical", "labs", "demographics"])
+    ap.add_argument("--kappa", type=float, default=1.0, help="keep top kappa%% of node pairs")
+    ap.add_argument("--sigma", default="median", choices=["median", "std"])
+    ap.add_argument("--rare-cover", type=float, default=0.10)
+    ap.add_argument("--sample-pairs", type=int, default=200_000)
+    ap.add_argument("--block", type=int, default=1000)
+    ap.add_argument("--seed", type=int, default=0)
+    args = ap.parse_args()
+
+    cfg = yaml.safe_load(open(args.config))
+    data_dir = Path(cfg["work_dir"]) / ("demo" if args.demo else "full")
+    meta = pd.read_parquet(data_dir / "meta.parquet")
+    features = pd.read_parquet(data_dir / "features.parquet")
+    splits = pd.read_parquet(data_dir / "splits.parquet")
+    assert (meta["hadm_id"].values == features["hadm_id"].values).all()
+    assert (meta["hadm_id"].values == splits["hadm_id"].values).all()
+
+    out_dir = data_dir / "graphs" / f"{args.source}_k{args.kappa:g}"
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    print(f"[1/3] Building {args.source} graph, top {args.kappa:g}% of pairs, {len(meta):,} nodes")
+    X = edge_features(args.source, features, meta)
+    edge_index, edge_weight, info = build_graph(X, args.kappa, args.sample_pairs,
+                                                args.block, args.seed, args.sigma)
+
+    print("[2/3] Computing degree, rarity, and homophily per node")
+    nodes = node_table(meta, splits, edge_index, edge_weight, args.rare_cover)
+
+    print(f"[3/3] Writing outputs to {out_dir}")
+    np.savez_compressed(out_dir / "edges.npz", edge_index=edge_index, edge_weight=edge_weight)
+    nodes.to_parquet(out_dir / "nodes.parquet", index=False)
+    summary = summarize(meta, splits, nodes, edge_index, edge_weight, X, info, args)
+    json.dump(summary, open(out_dir / "summary.json", "w"), indent=2, default=str)
+    print(json.dumps(summary, indent=2, default=str))
+
+
+if __name__ == "__main__":
+    main()
