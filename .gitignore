@@ -1,0 +1,41 @@
+
+# Data: never commit MIMIC or anything patient-level
+
+data/
+
+*.csv
+
+*.csv.gz
+
+*.parquet
+
+*.pt
+
+*.npz
+
+*.npy
+
+*.pkl
+
+results/predictions/
+
+
+
+# Local config with personal paths
+
+configs/paths.yaml
+
+
+
+# Python / tooling
+
+__pycache__/
+
+*.pyc
+
+.ipynb_checkpoints/
+
+*.out
+
+*.err
+
