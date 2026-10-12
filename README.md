@@ -21,10 +21,6 @@ cd structural-fairness-gnn
 bash scripts/setup.sh            # --full for MIMIC-IV, --help for options
 ```
 
-The environment, data, and outputs go in your private course folder
-(`/mnt/vstor/courses/csds447/$USER`), not your 25 GB home. If `git` is missing on your login
-node, run `module load git/2.50.1-GCCcore-14.3.0`.
-
 ## Data
 
 | Dataset | Version | Access |
@@ -42,10 +38,11 @@ node, run `module load git/2.50.1-GCCcore-14.3.0`.
 
 | | Demo | Full |
 |---|---|---|
-| Admissions / patients | 123 / 44 | TODO |
-| Positive rate | 31.7% | TODO |
+| Admissions / patients | 123 / 44 | 24,691 / 12,000 |
+| Positive rate | 31.7% | 23.4% |
 
-**Fairness attributes:** degree tertile (from the similarity graph) and diagnosis rarity
+**Fairness attributes:** degree group (isolated, or low/mid/high tertile among connected
+admissions in the similarity graph) and diagnosis rarity
 (CCSR category; "rare" = least frequent categories covering ~10% of training admissions) are
 the structural groups. Sex, race group, and insurance are used only for the comparison audit.
 
@@ -58,7 +55,9 @@ the structural groups. Sex, race group, and insurance are used only for the comp
 | GCN, GraphSAGE, GAT | GNN backbones (PyTorch Geometric) |
 | DegFairGNN, FairGNN, NIFTY | Planned mitigations (authors' public code) |
 
-Graph: Gaussian kernel over feature distance, top κ% of pairs kept (Tang et al., MM-STGNN).
+Graphs: Gaussian kernel over feature distance. The primary graph links each admission to its
+10 nearest neighbors (`--construction knn --k 10`). The comparison graph keeps the top κ% of
+all pairs, following Tang et al. (MM-STGNN); on MIMIC-IV this leaves 76% of admissions isolated.
 Thresholds are set on validation for 80% sensitivity.
 
 ## Running
@@ -70,8 +69,14 @@ python src/train.py --demo --graph clinical_k10
 python src/evaluate.py --demo --graph clinical_k10 --min-positives 2
 ```
 
-Run these on a compute node (`srun`), or let `setup.sh` do it. For full MIMIC-IV, start with
-`sbatch slurm/cohort_full.sh`, then run the same steps without `--demo` (`--kappa 1`).
+Run these on a compute node (`srun`), or let `setup.sh` do it. For full MIMIC-IV (requires
+your own PhysioNet credentials):
+
+```bash
+sbatch slurm/cohort_full.sh                                  # cohort and features (CPU)
+python src/graph.py --source clinical --construction knn --k 10   # in an srun CPU session
+sbatch slurm/train_full.sh clinical_knn10                    # train + audit (GPU)
+```
 
 **Outputs** (in `work_dir` from `configs/paths.yaml`): `summary.json` for the cohort,
 `graphs/<graph>/summary.json` for graph statistics, and `runs/<graph>/split<k>_seed<s>/`
@@ -80,5 +85,5 @@ with `<model>_audit.json` and `audit_table.csv`.
 ## Data governance
 
 MIMIC data and all patient-level files stay in each user's private folder (`chmod 700`), are
-never committed or sent to third-party AI services, and will be deleted at semester's end.
+never committed, and will be deleted at semester's end.
 Only aggregate results are shared.

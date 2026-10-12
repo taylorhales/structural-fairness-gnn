@@ -2,11 +2,16 @@
 
 Usage (from the repo root, after cohort.py):
     python src/graph.py --demo
-    python src/graph.py --source clinical --kappa 1.0
+    python src/graph.py --source clinical --kappa 1.0              # global threshold
+    python src/graph.py --source clinical --construction knn --k 10
 
 Graph: each admission is a node. Edge weight w_ij = exp(-d(x_i, x_j)^2 / sigma^2),
-Gaussian kernel over Euclidean distance, then sparsified to the top kappa% of all
-possible pairs. sigma defaults to the median pairwise distance
+Gaussian kernel over Euclidean distance. Two sparsification rules (--construction):
+    global  keep the top kappa% of all possible pairs (Tang et al., MM-STGNN). On MIMIC-IV
+            this leaves most admissions isolated and a few with thousands of neighbors.
+    knn     each admission links to its k nearest neighbors, then edges are made
+            undirected. Nobody is isolated; degree still varies (popular nodes are
+            chosen by many others). sigma defaults to the median pairwise distance
 (the "median heuristic"), which keeps weights in a usable range; --sigma std is the
 alternative. Keeping the top kappa% of pairs is unaffected by sigma (it's monotone),
 but the weights the GNN sees are.
@@ -14,11 +19,13 @@ but the weights the GNN sees are.
 Edge-feature sources (--source):
     clinical      diagnoses + labs + medications + length of stay (default)
     labs          abnormal-lab flags only
-    demographics  age, sex, race group (comparison condition only)
+    demographics  age, sex, race group (RQ3 comparison condition only)
 
-Outputs go to <work_dir>/<demo|full>/graphs/<source>_k<kappa>/:
+Outputs go to <work_dir>/<demo|full>/graphs/<name>/, where <name> is <source>_k<kappa>
+(global) or <source>_knn<k> (knn):
     edges.npz       edge_index (2 x E, both directions) and edge_weight
-    nodes.parquet   per admission: degree, weighted degree, degree tertile,
+    nodes.parquet   per admission: degree, weighted degree, degree group
+                    ('isolated', then low/mid/high tertiles among connected nodes),
                     neighbor homophily, and per split k: n_train_neighbors_k, rarity_k
     summary.json    graph statistics and the stratum counts for the dataset card
 """
@@ -93,12 +100,56 @@ def build_graph(X: np.ndarray, kappa: float, n_sample_pairs: int, block: int, se
     edge_index = np.vstack([np.concatenate([rows, cols]), np.concatenate([cols, rows])])
     edge_weight = np.concatenate([wts, wts]).astype(np.float32)
     info = {
+        "construction": "global",
         "sigma_rule": sigma_rule,
         "sigma": sigma,
         "weight_threshold": threshold,
         "target_density_pct": kappa,
         "actual_density_pct": round(100.0 * len(rows) / max(n * (n - 1) / 2, 1), 4),
     }
+    return edge_index, edge_weight, info
+
+
+def estimate_sigma(X, sq, n_sample_pairs, seed, sigma_rule):
+    n = X.shape[0]
+    rng = np.random.default_rng(seed)
+    m = min(n_sample_pairs, n * (n - 1) // 2)
+    i, j = rng.integers(0, n, m), rng.integers(0, n, m)
+    ok = i != j
+    d = np.sqrt(np.maximum(sq[i[ok]] + sq[j[ok]] - 2.0 * (X[i[ok]] * X[j[ok]]).sum(1), 0))
+    return float(np.median(d) if sigma_rule == "median" else d.std()) or 1.0
+
+
+def build_knn_graph(X: np.ndarray, k: int, n_sample_pairs: int, block: int, seed: int,
+                    sigma_rule: str = "median"):
+    """k-nearest-neighbor graph with Gaussian weights, symmetrized by union."""
+    n = X.shape[0]
+    k = min(k, n - 1)
+    sq = (X ** 2).sum(1)
+    sigma = estimate_sigma(X, sq, n_sample_pairs, seed, sigma_rule)
+
+    src, dst, wts = [], [], []
+    for start in range(0, n, block):
+        stop = min(start + block, n)
+        d2 = sq_dists(X[start:stop], X, sq[start:stop], sq)
+        d2[np.arange(stop - start), np.arange(start, stop)] = np.inf     # no self-loops
+        nbr = np.argpartition(d2, k - 1, axis=1)[:, :k]
+        rows = np.repeat(np.arange(start, stop), k)
+        cols = nbr.ravel()
+        src.append(rows)
+        dst.append(cols)
+        wts.append(np.exp(-d2[rows - start, cols] / sigma ** 2))
+    src, dst, wts = (np.concatenate(a) for a in (src, dst, wts))
+
+    # Undirected: keep each pair once (i < j), then mirror.
+    lo, hi = np.minimum(src, dst), np.maximum(src, dst)
+    key = lo.astype(np.int64) * n + hi
+    _, first = np.unique(key, return_index=True)
+    lo, hi, w = lo[first], hi[first], wts[first].astype(np.float32)
+    edge_index = np.vstack([np.concatenate([lo, hi]), np.concatenate([hi, lo])])
+    edge_weight = np.concatenate([w, w])
+    info = {"construction": "knn", "k": k, "sigma_rule": sigma_rule, "sigma": sigma,
+            "actual_density_pct": round(100.0 * len(lo) / max(n * (n - 1) / 2, 1), 4)}
     return edge_index, edge_weight, info
 
 
@@ -127,9 +178,16 @@ def node_table(meta, splits, edge_index, edge_weight, cover):
     nodes = pd.DataFrame({"hadm_id": meta["hadm_id"].values})
     nodes["degree"] = np.bincount(src, minlength=n)
     nodes["weighted_degree"] = np.bincount(src, weights=edge_weight, minlength=n)
-    # Rank first so ties (e.g. many isolated nodes) don't break the tertile cut.
-    nodes["degree_tertile"] = pd.qcut(nodes["weighted_degree"].rank(method="first"),
-                                      3, labels=["low", "mid", "high"]).astype(str)
+    # Degree groups: isolated nodes form their own group; tertiles of weighted degree are
+    # computed among connected nodes only (otherwise a mass of degree-0 nodes would be
+    # split arbitrarily across "low" and "mid"). Column keeps the name degree_tertile.
+    group = pd.Series("isolated", index=nodes.index, dtype=object)
+    connected = nodes["degree"] > 0
+    if connected.sum() >= 3:
+        wd = nodes.loc[connected, "weighted_degree"]
+        group[connected] = pd.qcut(wd.rank(method="first"), 3,
+                                   labels=["low", "mid", "high"]).astype(str)
+    nodes["degree_tertile"] = group.values
 
     # Label homophily per node: weighted share of neighbors with the same label.
     # Diagnostic only (uses labels); never a model input.
@@ -171,7 +229,7 @@ def summarize(meta, splits, nodes, edge_index, edge_weight, X, info, args):
 
     deg = nodes["degree"]
     return {
-        "source": args.source, "kappa": args.kappa, **info,
+        "source": args.source, **info,
         "nodes": int(n), "edges_undirected": int(upper.sum()),
         "degree": {"mean": round(float(deg.mean()), 2), "median": float(deg.median()),
                    "p10": float(deg.quantile(0.1)), "p90": float(deg.quantile(0.9)),
@@ -183,6 +241,7 @@ def summarize(meta, splits, nodes, edge_index, edge_weight, X, info, args):
         "edge_same_body_system": round(float((bs[src[upper]][both_mapped] ==
                                               bs[dst[upper]][both_mapped]).mean()), 4)
                                  if both_mapped.any() else None,
+        "degree_groups": nodes["degree_tertile"].value_counts().to_dict(),
         "rarity_split_0_all": nodes["rarity_0"].value_counts().to_dict(),
         "split_0_test_cells": cells.to_dict(orient="records"),
     }
@@ -196,7 +255,9 @@ def main():
     ap.add_argument("--config", default="configs/paths.yaml")
     ap.add_argument("--demo", action="store_true")
     ap.add_argument("--source", default="clinical", choices=["clinical", "labs", "demographics"])
-    ap.add_argument("--kappa", type=float, default=1.0, help="keep top kappa%% of node pairs")
+    ap.add_argument("--construction", default="global", choices=["global", "knn"])
+    ap.add_argument("--kappa", type=float, default=1.0, help="global: keep top kappa%% of pairs")
+    ap.add_argument("--k", type=int, default=10, help="knn: neighbors per admission")
     ap.add_argument("--sigma", default="median", choices=["median", "std"])
     ap.add_argument("--rare-cover", type=float, default=0.10)
     ap.add_argument("--sample-pairs", type=int, default=200_000)
@@ -212,13 +273,22 @@ def main():
     assert (meta["hadm_id"].values == features["hadm_id"].values).all()
     assert (meta["hadm_id"].values == splits["hadm_id"].values).all()
 
-    out_dir = data_dir / "graphs" / f"{args.source}_k{args.kappa:g}"
+    if args.construction == "knn":
+        name, desc = f"{args.source}_knn{args.k}", f"{args.k}-nearest-neighbor"
+    else:
+        name, desc = f"{args.source}_k{args.kappa:g}", f"top {args.kappa:g}% of pairs"
+    out_dir = data_dir / "graphs" / name
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    print(f"[1/3] Building {args.source} graph, top {args.kappa:g}% of pairs, {len(meta):,} nodes")
+    print(f"[1/3] Building {args.source} graph ({desc}), {len(meta):,} nodes")
     X = edge_features(args.source, features, meta)
-    edge_index, edge_weight, info = build_graph(X, args.kappa, args.sample_pairs,
-                                                args.block, args.seed, args.sigma)
+    if args.construction == "knn":
+        edge_index, edge_weight, info = build_knn_graph(X, args.k, args.sample_pairs,
+                                                        args.block, args.seed, args.sigma)
+    else:
+        edge_index, edge_weight, info = build_graph(X, args.kappa, args.sample_pairs,
+                                                    args.block, args.seed, args.sigma)
+    info["graph_name"] = name
 
     print("[2/3] Computing degree, rarity, and homophily per node")
     nodes = node_table(meta, splits, edge_index, edge_weight, args.rare_cover)

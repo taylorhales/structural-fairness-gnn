@@ -7,3 +7,4 @@ mimic_demo_dir: /mnt/vstor/courses/csds447/YOUR_CASE_ID/mimic-iv-demo/2.2/hosp
 
 work_dir: /mnt/vstor/courses/csds447/YOUR_CASE_ID/work
 
+ccsr_file: /mnt/vstor/courses/csds447/YOUR_CASE_ID/ref/DXCCSR-v2026-1/DXCCSR_v2026-1.csv
