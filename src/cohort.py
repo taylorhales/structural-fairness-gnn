@@ -11,7 +11,8 @@ Outputs go to <work_dir>/<demo|full>/:
     feature_names.json  feature columns grouped by type, with lab names
     summary.json        counts for the dataset card
 
-All outputs are patient-level datas, so work_dir is kept inside private course folder and not in the git repo. 
+All outputs are patient-level data, keep work_dir inside the private course folder,
+never in the git repo.
 """
 
 import argparse
@@ -66,6 +67,18 @@ def race_group(r) -> str:
     if r in {"", "NONE", "UNKNOWN", "UNABLE TO OBTAIN", "PATIENT DECLINED TO ANSWER"}:
         return "Unknown"
     return "Other"
+
+
+def top_items(items: pd.Series, n: int) -> pd.Index:
+    """Most frequent items, ties broken alphabetically so the result is reproducible.
+
+    DuckDB returns rows in no fixed order when running multithreaded, and a plain
+    value_counts() breaks ties by first appearance, which would change the feature set
+    from run to run.
+    """
+    counts = items.value_counts()
+    order = sorted(counts.index, key=lambda k: (-counts[k], str(k)))
+    return pd.Index(order[:n])
 
 
 def binary_matrix(long: pd.DataFrame, index: pd.Index, prefix: str) -> pd.DataFrame:
@@ -167,7 +180,7 @@ def build_features(con, mimic_dir: Path, meta: pd.DataFrame,
         JOIN cohort_ids c ON TRY_CAST(d.hadm_id AS BIGINT) = c.hadm_id
         WHERE TRY_CAST(d.icd_version AS INTEGER) = 10
     """).df()
-    top_dx = dx["item"].value_counts().head(n_dx).index
+    top_dx = top_items(dx["item"], n_dx)
     dx_mat = binary_matrix(dx[dx["item"].isin(top_dx)], idx, "dx_")
 
     # Labs: one scan of labevents, aggregated to (admission, test).
@@ -180,7 +193,7 @@ def build_features(con, mimic_dir: Path, meta: pd.DataFrame,
         JOIN cohort_ids c ON TRY_CAST(l.hadm_id AS BIGINT) = c.hadm_id
         GROUP BY 1, 2
     """).df()
-    top_labs = labs["item"].value_counts().head(n_labs).index  # most often measured
+    top_labs = top_items(labs["item"], n_labs)  # most often measured
     lab_mat = binary_matrix(
         labs[labs["item"].isin(top_labs) & (labs["abnormal"] == 1)], idx, "lab_")
     # Keep a column for every top test, even ones never flagged abnormal.
@@ -200,7 +213,7 @@ def build_features(con, mimic_dir: Path, meta: pd.DataFrame,
         JOIN cohort_ids c ON TRY_CAST(p.hadm_id AS BIGINT) = c.hadm_id
         WHERE p.drug IS NOT NULL
     """).df()
-    top_meds = meds["item"].value_counts().head(n_meds).index
+    top_meds = top_items(meds["item"], n_meds)
     med_mat = binary_matrix(meds[meds["item"].isin(top_meds)], idx, "med_")
 
     los = meta.set_index("hadm_id")["los_days"].reindex(idx).astype("float32").rename("los_days")
