@@ -77,6 +77,7 @@ python src/cohort.py --demo                    # cohort, labels, features, split
 python src/graph.py --demo --kappa 10          # graph, degree and rarity groups
 python src/train.py --demo --graph clinical_k10
 python src/evaluate.py --demo --graph clinical_k10 --min-positives 2
+python src/report.py --demo --graph clinical_k10   # combine splits into tables and plots
 ```
 
 Run these on a compute node (`srun`), or let `setup.sh` do it. For full MIMIC-IV (requires
@@ -86,11 +87,14 @@ your own PhysioNet credentials):
 sbatch slurm/cohort_full.sh                                  # cohort and features (CPU)
 python src/graph.py --source clinical --construction knn --k 10   # in an srun CPU session
 sbatch slurm/train_full.sh clinical_knn10                    # train + audit (GPU)
+# after all 5 splits finish:
+python src/report.py --graph clinical_knn10                  # combine splits into tables and plots
 ```
 
 **Outputs** (in `work_dir` from `configs/paths.yaml`): `summary.json` for the cohort,
-`graphs/<graph>/summary.json` for graph statistics, and `runs/<graph>/split<k>_seed<s>/`
-with `<model>_audit.json` and `audit_table.csv`.
+`graphs/<graph>/summary.json` for graph statistics, `runs/<graph>/split<k>_seed<s>/`
+with `<model>_audit.json` and `audit_table.csv`, and `runs/<graph>/report_seed<s>/`
+with mean ± std tables, `summary.json`, and plots across splits.
 
 ## Data governance
 
