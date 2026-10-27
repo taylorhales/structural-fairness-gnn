@@ -31,7 +31,7 @@ import pandas as pd
 import yaml
 from sklearn.metrics import average_precision_score, roc_auc_score
 
-GNN_MODELS = ("gcn", "sage", "gat")
+GNN_MODELS = ("gcn", "sage", "gat", "degfair", "fairgnn", "nifty")
 STRUCTURAL = ("degree_tertile", "rarity", "degree_x_rarity")
 DEMOGRAPHIC = ("gender", "race_group", "insurance")
 

@@ -1,8 +1,9 @@
-"""Train baseline models on one split and save test-set predictions.
+"""Train baseline and mitigation models on one split and save test-set predictions.
 
 Usage (from the repo root, after cohort.py and graph.py):
     python src/train.py --demo --graph clinical_k10
     python src/train.py --graph clinical_k1 --split 0 --seed 0 --models mlp,xgb,gcn,sage,gat
+    python src/train.py --graph clinical_knn10 --models mlp,gcn,fairgnn --sens rarity
 
 Models (all see the same input features; demographics are never inputs):
     mlp   2-layer MLP, the matched no-graph control for the GNNs
@@ -12,6 +13,24 @@ Models (all see the same input features; demographics are never inputs):
     gat   2-layer GAT, 4 heads
 The GNNs and the MLP share hidden size, depth, dropout, and the output head, so the
 only difference between them is message passing.
+
+Mitigations (ported from the authors' public code to this PyG setup, same width/depth/head):
+    degfair  DegFairGNN (Liu et al., AAAI 2023; github.com/ntkien1904/DegFairGNN), GCN base.
+             Degree-conditioned debiasing term in each layer, plus a loss that pulls the
+             mean output of low- and high-degree training nodes together.
+    fairgnn  FairGNN (Dai & Wang, WSDM 2021; github.com/EnyanDai/FairGNN) on the gcn
+             backbone. An adversary tries to recover the sensitive group from the embedding,
+             plus a covariance penalty between group and predicted risk. The group is
+             structural (--sens degree: isolated/low-degree vs. rest; --sens rarity: rare
+             principal diagnosis vs. rest). It is known for every node, so the original
+             sensitive-attribute estimator is not needed. The group is only used in the loss,
+             never as an input.
+    nifty    NIFTY (Agarwal et al., UAI 2021; github.com/chirag126/nifty), adapted, on the
+             gcn backbone. Spectrally normalized layers; each epoch builds two perturbed
+             views (edges dropped, noise on a random subset of features) and trains with a
+             siamese similarity loss between views plus the classification loss on both.
+             Adaptation: the original flips the sensitive attribute in one view, but no
+             sensitive attribute is an input here, so both views are perturbations only.
 
 Training is full-batch and transductive: all admissions are in the graph, the loss uses
 training admissions only, early stopping uses validation AUROC. The decision threshold is
@@ -35,6 +54,7 @@ import torch.nn.functional as F
 import yaml
 from sklearn.metrics import roc_auc_score
 from torch_geometric.nn import GATConv, GCNConv, SAGEConv
+from torch_geometric.utils import dropout_edge
 
 GNN_MODELS = {"gcn", "sage", "gat"}
 
@@ -69,41 +89,131 @@ class Net(nn.Module):
             return layer(x, edge_index, edge_weight)
         return layer(x, edge_index)
 
-    def forward(self, x, edge_index=None, edge_weight=None):
+    def embed(self, x, edge_index=None, edge_weight=None):
         for layer in (self.l1, self.l2):
             x = F.relu(self._layer(layer, x, edge_index, edge_weight))
             x = F.dropout(x, self.dropout, self.training)
-        return self.head(x).squeeze(-1)
+        return x
+
+    def forward(self, x, edge_index=None, edge_weight=None):
+        return self.head(self.embed(x, edge_index, edge_weight)).squeeze(-1)
+
+
+class DegFairLayer(nn.Module):
+    """DegFairGNN layer, GCN base: mean aggregation over neighbors and self, plus a
+    debiasing term conditioned on node degree. Low-degree nodes (degree < k * mean degree)
+    get a learned neighborhood supplement; high-degree nodes get a learned removal.
+    Returns the layer output and the two regularizers (L_b, L_film) on `idx` nodes."""
+
+    def __init__(self, in_dim, out_dim, max_degree, dim_d, omega, k):
+        super().__init__()
+        self.omega, self.k, self.scale = omega, k, dim_d ** 0.5
+        self.weight = nn.Linear(in_dim, out_dim)
+        self.W_gamma = nn.Parameter(torch.rand(dim_d, out_dim))
+        self.W_beta = nn.Parameter(torch.rand(dim_d, out_dim))
+        self.b_gamma = nn.Parameter(torch.rand(1, out_dim))
+        self.b_beta = nn.Parameter(torch.rand(1, out_dim))
+        self.W_add = nn.Linear(out_dim, out_dim, bias=False)
+        self.W_rev = nn.Linear(out_dim, out_dim, bias=False)
+        # Sinusoidal encoding of the integer degree, 0..max_degree.
+        pos = np.arange(max_degree + 1)[:, None]
+        pe = pos / np.power(10000, (np.arange(dim_d) - np.arange(dim_d) % 2) / dim_d)
+        pe[:, 0::2], pe[:, 1::2] = np.sin(pe[:, 0::2]), np.cos(pe[:, 1::2])
+        self.register_buffer("pe", torch.tensor(pe, dtype=torch.float32))
+
+    def forward(self, x, adj, degree, idx):
+        h = self.weight(x) * self.scale
+        m = self.pe[degree]
+        gamma = F.leaky_relu(m @ self.W_gamma + self.b_gamma)
+        beta = F.leaky_relu(m @ self.W_beta + self.b_beta)
+
+        d = degree.float().unsqueeze(-1)
+        nbr = torch.sparse.mm(adj, h)
+        nbr_mean = nbr / d.clamp(min=1)
+        b_add = (gamma + 1) * self.W_add(nbr_mean) + beta
+        b_rev = (gamma + 1) * self.W_rev(nbr_mean) + beta
+        low = (d < self.k * d.mean()).float()
+
+        L_b = ((low * b_add)[idx].norm(dim=1).sum()
+               + ((1 - low) * b_rev)[idx].norm(dim=1).sum()) / len(idx)
+        L_film = (gamma[idx].norm(dim=1).sum() + beta[idx].norm(dim=1).sum()) / len(idx)
+
+        bias = self.omega * (low * b_add - (1 - low) * b_rev)
+        out = (nbr + h + bias) / (d + 1)
+        return F.leaky_relu(out), L_b, L_film
+
+
+class DegFairNet(nn.Module):
+    def __init__(self, in_dim, hidden, dropout, max_degree, dim_d, omega, k):
+        super().__init__()
+        self.dropout = dropout
+        self.l1 = DegFairLayer(in_dim, hidden, max_degree, dim_d, omega, k)
+        self.l2 = DegFairLayer(hidden, hidden, max_degree, dim_d, omega, k)
+        self.head = nn.Linear(hidden, 1)
+
+    def forward(self, x, adj, degree, idx):
+        reg = 0.0
+        for layer in (self.l1, self.l2):
+            x, L_b, L_film = layer(x, adj, degree, idx)
+            x = F.dropout(x, self.dropout, self.training)
+            reg = reg + L_b + L_film
+        return self.head(x).squeeze(-1), reg
+
+
+class FairGNN(nn.Module):
+    """gcn backbone (identical to the baseline) plus an adversary on its embedding."""
+
+    def __init__(self, in_dim, hidden, dropout):
+        super().__init__()
+        self.gnn = Net("gcn", in_dim, hidden, dropout)
+        self.adv = nn.Linear(hidden, 1)
+
+
+class Nifty(nn.Module):
+    """gcn backbone with spectrally normalized (Lipschitz-bounded) layers and head, plus
+    the projector and predictor used for the siamese similarity loss."""
+
+    def __init__(self, in_dim, hidden, dropout, proj_hidden):
+        super().__init__()
+        sn = nn.utils.spectral_norm
+        self.gnn = Net("gcn", in_dim, hidden, dropout)
+        # PyG's Linear has its own state_dict handling that breaks spectral_norm's hooks.
+        for conv in (self.gnn.l1, self.gnn.l2):
+            lin = nn.Linear(conv.lin.in_channels, conv.lin.out_channels, bias=False)
+            nn.init.xavier_uniform_(lin.weight)
+            conv.lin = sn(lin)
+        sn(self.gnn.head)
+        self.projection = nn.Sequential(
+            sn(nn.Linear(hidden, proj_hidden)), nn.BatchNorm1d(proj_hidden), nn.ReLU(),
+            sn(nn.Linear(proj_hidden, hidden)), nn.BatchNorm1d(hidden))
+        self.prediction = nn.Sequential(
+            sn(nn.Linear(hidden, hidden)), nn.BatchNorm1d(hidden), nn.ReLU(),
+            sn(nn.Linear(hidden, hidden)))
+
+
+def perturb_features(x, p):
+    """Add one N(0, 1) draw to a random p-fraction of feature columns."""
+    cols = torch.rand(x.shape[1], device=x.device) < p
+    x = x.clone()
+    x[:, cols] += torch.randn(1, device=x.device)
+    return x
 
 
 def safe_auroc(y, s):
     return float(roc_auc_score(y, s)) if len(np.unique(y)) == 2 else float("nan")
 
 
-def train_torch(kind, X, y, edge_index, edge_weight, masks, args, device):
-    torch.manual_seed(args.seed)
-    model = Net(kind, X.shape[1], args.hidden, args.dropout).to(device)
-    opt = torch.optim.Adam(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
-    x_t = torch.tensor(X, device=device)
-    y_t = torch.tensor(y, dtype=torch.float32, device=device)
-    ei = torch.tensor(edge_index, dtype=torch.long, device=device)
-    ew = torch.tensor(edge_weight, device=device)
-    tr = torch.tensor(masks["train"], device=device)
-    n_pos = y[masks["train"]].sum()
-    pos_weight = torch.tensor((masks["train"].sum() - n_pos) / max(n_pos, 1), device=device)
-
+def fit(model, step, predict, y, masks, args):
+    """Run `step()` once per epoch and keep the epoch with the best validation AUROC.
+    `predict()` returns logits for every node."""
     best = (-1.0, None, 0)                       # (val AUROC, state, epoch)
     for epoch in range(1, args.epochs + 1):
         model.train()
-        opt.zero_grad()
-        logits = model(x_t, ei, ew)
-        loss = F.binary_cross_entropy_with_logits(logits[tr], y_t[tr], pos_weight=pos_weight)
-        loss.backward()
-        opt.step()
+        step()
 
         model.eval()
         with torch.no_grad():
-            s = torch.sigmoid(model(x_t, ei, ew)).cpu().numpy()
+            s = torch.sigmoid(predict()).cpu().numpy()
         val_auc = safe_auroc(y[masks["val"]], s[masks["val"]])
         val_auc = -0.0 if np.isnan(val_auc) else val_auc
         if val_auc > best[0]:
@@ -114,8 +224,121 @@ def train_torch(kind, X, y, edge_index, edge_weight, masks, args, device):
     model.load_state_dict(best[1])
     model.eval()
     with torch.no_grad():
-        scores = torch.sigmoid(model(x_t, ei, ew)).cpu().numpy()
+        scores = torch.sigmoid(predict()).cpu().numpy()
     return scores, {"best_epoch": best[2], "epochs_run": epoch}
+
+
+def train_torch(kind, X, y, edge_index, edge_weight, sens, masks, args, device):
+    torch.manual_seed(args.seed)
+    x_t = torch.tensor(X, device=device)
+    y_t = torch.tensor(y, dtype=torch.float32, device=device)
+    ei = torch.tensor(edge_index, dtype=torch.long, device=device)
+    ew = torch.tensor(edge_weight, device=device)
+    tr = torch.tensor(masks["train"], device=device)
+    n_pos = y[masks["train"]].sum()
+    pos_weight = torch.tensor((masks["train"].sum() - n_pos) / max(n_pos, 1), device=device)
+
+    def cls_loss(logits):
+        return F.binary_cross_entropy_with_logits(logits[tr], y_t[tr], pos_weight=pos_weight)
+
+    if kind == "degfair":
+        n = len(y)
+        degree = torch.bincount(ei[0], minlength=n)
+        adj = torch.sparse_coo_tensor(ei, torch.ones(ei.shape[1], device=device), (n, n))
+        idx = torch.nonzero(tr).squeeze(-1)
+        train_low = degree[idx] < degree[idx].float().mean()
+        model = DegFairNet(X.shape[1], args.hidden, args.dropout, int(degree.max()),
+                           args.degfair_dim_d, args.degfair_omega, args.degfair_k).to(device)
+        opt = torch.optim.Adam(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
+
+        def step():
+            opt.zero_grad()
+            logits, reg = model(x_t, adj, degree, idx)
+            # Mean class log-probabilities of low- vs. high-degree training nodes.
+            logp = torch.stack([F.logsigmoid(-logits), F.logsigmoid(logits)], 1)[idx]
+            sp_loss = (F.mse_loss(logp[train_low].mean(0), logp[~train_low].mean(0))
+                       if train_low.any() and (~train_low).any() else 0.0)
+            loss = cls_loss(logits) + args.degfair_wf * sp_loss + args.degfair_wb * reg
+            loss.backward()
+            opt.step()
+
+        predict = lambda: model(x_t, adj, degree, idx)[0]
+        return fit(model, step, predict, y, masks, args)
+
+    if kind == "fairgnn":
+        s_t = torch.tensor(sens, dtype=torch.float32, device=device)
+        model = FairGNN(X.shape[1], args.hidden, args.dropout).to(device)
+        opt_g = torch.optim.Adam(model.gnn.parameters(), lr=args.lr,
+                                 weight_decay=args.weight_decay)
+        opt_a = torch.optim.Adam(model.adv.parameters(), lr=args.lr,
+                                 weight_decay=args.weight_decay)
+
+        def step():
+            model.adv.requires_grad_(False)
+            opt_g.zero_grad()
+            h = model.gnn.embed(x_t, ei, ew)
+            logits = model.gnn.head(h).squeeze(-1)
+            p = torch.sigmoid(logits)
+            cov = torch.abs(torch.mean((s_t - s_t.mean()) * (p - p.mean())))
+            adv_loss = F.binary_cross_entropy_with_logits(model.adv(h).squeeze(-1), s_t)
+            loss = cls_loss(logits) + args.fairgnn_alpha * cov - args.fairgnn_beta * adv_loss
+            loss.backward()
+            opt_g.step()
+
+            model.adv.requires_grad_(True)
+            opt_a.zero_grad()
+            a_loss = F.binary_cross_entropy_with_logits(model.adv(h.detach()).squeeze(-1), s_t)
+            a_loss.backward()
+            opt_a.step()
+
+        predict = lambda: model.gnn(x_t, ei, ew)
+        return fit(model, step, predict, y, masks, args)
+
+    if kind == "nifty":
+        model = Nifty(X.shape[1], args.hidden, args.dropout, args.nifty_proj_hidden).to(device)
+        g = model.gnn
+        opt_sim = torch.optim.Adam(
+            [*g.l1.parameters(), *g.l2.parameters(), *model.projection.parameters(),
+             *model.prediction.parameters()], lr=args.lr, weight_decay=args.weight_decay)
+        opt_cls = torch.optim.Adam(
+            [*g.l1.parameters(), *g.l2.parameters(), *g.head.parameters()],
+            lr=args.lr, weight_decay=args.weight_decay)
+        sim = args.nifty_sim_coeff
+
+        def view():
+            e, keep = dropout_edge(ei, p=args.nifty_drop_edge)
+            return perturb_features(x_t, args.nifty_drop_feature), e, ew[keep]
+
+        def neg_cos(a, b):
+            return -F.cosine_similarity(a[tr], b[tr].detach(), dim=-1).mean()
+
+        def step():
+            v1, v2 = view(), view()
+            opt_sim.zero_grad()
+            z1, z2 = g.embed(*v1), g.embed(*v2)
+            p1, p2 = model.projection(z1), model.projection(z2)
+            h1, h2 = model.prediction(p1), model.prediction(p2)
+            (sim * (neg_cos(h1, p2) + neg_cos(h2, p1)) / 2).backward()
+            opt_sim.step()
+
+            opt_cls.zero_grad()
+            c1, c2 = g(*v1), g(*v2)
+            ((1 - sim) * (cls_loss(c1) + cls_loss(c2)) / 2).backward()
+            opt_cls.step()
+
+        predict = lambda: g(x_t, ei, ew)
+        return fit(model, step, predict, y, masks, args)
+
+    model = Net(kind, X.shape[1], args.hidden, args.dropout).to(device)
+    opt = torch.optim.Adam(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
+
+    def step():
+        opt.zero_grad()
+        cls_loss(model(x_t, ei, ew)).backward()
+        opt.step()
+
+    predict = lambda: model(x_t, ei, ew)
+    return fit(model, step, predict, y, masks, args)
 
 
 def train_xgb(X, y, masks, args):
@@ -150,7 +373,7 @@ def main():
     ap.add_argument("--graph", default="clinical_k1", help="folder name under graphs/")
     ap.add_argument("--split", type=int, default=0)
     ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--models", default="mlp,xgb,gcn,sage,gat")
+    ap.add_argument("--models", default="mlp,xgb,gcn,sage,gat,degfair,fairgnn,nifty")
     ap.add_argument("--hidden", type=int, default=64)
     ap.add_argument("--dropout", type=float, default=0.5)
     ap.add_argument("--lr", type=float, default=0.01)
@@ -160,6 +383,22 @@ def main():
     ap.add_argument("--sensitivity", type=float, default=0.8)
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--device", default="auto", help="auto, cpu, or cuda")
+    mit = ap.add_argument_group("mitigations (defaults follow the authors' code)")
+    mit.add_argument("--degfair-dim-d", type=int, default=32, help="degree encoding size")
+    mit.add_argument("--degfair-omega", type=float, default=0.1, help="debiasing strength")
+    mit.add_argument("--degfair-k", type=float, default=1.0,
+                     help="low degree = degree < k * mean degree")
+    mit.add_argument("--degfair-wf", type=float, default=1e-4, help="fairness loss weight")
+    mit.add_argument("--degfair-wb", type=float, default=1e-4, help="regularizer weight")
+    mit.add_argument("--sens", default="degree", choices=["degree", "rarity"],
+                     help="fairgnn group: isolated/low-degree vs. rest, or rare vs. rest")
+    mit.add_argument("--fairgnn-alpha", type=float, default=10.0, help="covariance weight")
+    mit.add_argument("--fairgnn-beta", type=float, default=1.0, help="adversary weight")
+    mit.add_argument("--nifty-sim-coeff", type=float, default=0.5,
+                     help="weight of the similarity loss vs. the classification loss")
+    mit.add_argument("--nifty-proj-hidden", type=int, default=16)
+    mit.add_argument("--nifty-drop-edge", type=float, default=0.1)
+    mit.add_argument("--nifty-drop-feature", type=float, default=0.1)
     args = ap.parse_args()
 
     np.random.seed(args.seed)
@@ -179,6 +418,14 @@ def main():
     split = splits[f"split_{args.split}"].to_numpy()
     masks = {s: split == s for s in ("train", "val", "test")}
     y = meta["label"].to_numpy().astype(np.float32)
+
+    nodes = pd.read_parquet(data_dir / "graphs" / args.graph / "nodes.parquet")
+    assert (meta["hadm_id"].values == nodes["hadm_id"].values).all()
+    if args.sens == "degree":
+        sens = nodes["degree_tertile"].isin(["isolated", "low"]).to_numpy()
+    else:
+        sens = (nodes[f"rarity_{args.split}"] == "rare").to_numpy()
+    sens = sens.astype(np.float32)
 
     # Inputs: binary features as-is; length of stay log-transformed and standardized
     # with TRAINING statistics only.
@@ -203,7 +450,7 @@ def main():
             scores, info = train_xgb(X, y, masks, args)
         else:
             scores, info = train_torch(name, X, y, edges["edge_index"], edges["edge_weight"],
-                                       masks, args, device)
+                                       sens, masks, args, device)
         thr = threshold_for_sensitivity(y[masks["val"]], scores[masks["val"]], args.sensitivity)
         preds = pd.DataFrame({"hadm_id": meta["hadm_id"].values, "split": split,
                               "label": y.astype(int), "score": scores,
