@@ -53,7 +53,17 @@ the structural groups. Sex, race group, and insurance are used only for the comp
 | MLP | Matched no-graph control (same depth, width, and head as the GNNs) |
 | XGBoost | Tabular baseline from Tang et al. (2023) |
 | GCN, GraphSAGE, GAT | GNN backbones (PyTorch Geometric) |
-| DegFairGNN, FairGNN, NIFTY | Planned mitigations (authors' public code) |
+| DegFairGNN, FairGNN, NIFTY | Mitigations, ported from the authors' public code (same width, depth, head as GCN) |
+
+The authors' code pins old library versions (PyTorch 1.6/1.7, DGL 0.4), so the mitigations
+are ported into `src/train.py` with the authors' default hyperparameters
+([DegFairGNN](https://github.com/ntkien1904/DegFairGNN), [FairGNN](https://github.com/EnyanDai/FairGNN),
+[NIFTY](https://github.com/chirag126/nifty)).
+FairGNN's sensitive group is structural: low-degree (`--sens degree`, default) or rare
+diagnosis (`--sens rarity`). It enters only the training loss, never the inputs.
+NIFTY is adapted: the original flips the sensitive attribute in the inputs, but no model
+here has one, so only its stability component is used (perturbed views, similarity loss,
+Lipschitz-normalized layers).
 
 Graphs: Gaussian kernel over feature distance. The primary graph links each admission to its
 10 nearest neighbors (`--construction knn --k 10`). The comparison graph keeps the top κ% of
