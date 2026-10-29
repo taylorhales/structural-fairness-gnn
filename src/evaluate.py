@@ -5,12 +5,14 @@ Usage (from the repo root, after train.py):
     python src/evaluate.py --graph clinical_k1 --split 0 --seed 0 --bootstrap 1000
 
 For every model in the run folder, writes <model>_audit.json with:
-    overall          AUROC, AUPRC, Brier, ECE, FNR, FPR at the validation-set threshold
+    overall          AUROC, AUPRC, accuracy, F1, Brier, ECE, FNR, FPR at the validation-set
+                     threshold
     groups           per-group n, positives, FNR, FPR, AUROC for each grouping:
                        structural:  degree_tertile, rarity, degree_x_rarity
                        demographic: gender, race_group, insurance (the "standard audit")
     gaps             per grouping: worst-group FNR and max-min FNR gap (equal opportunity),
-                     with a patient-clustered bootstrap 95% CI
+                     with a patient-clustered bootstrap 95% CI, and the max-min gap in the
+                     share flagged positive (statistical parity)
     delta_g          GNNs only: graph-attributable disparity vs. the matched MLP,
                        delta_g = (FNR_gnn_g - FNR_mlp_g) - (FNR_gnn - FNR_mlp),
                      with a patient-clustered bootstrap 95% CI
@@ -29,7 +31,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import yaml
-from sklearn.metrics import average_precision_score, roc_auc_score
+from sklearn.metrics import accuracy_score, average_precision_score, f1_score, roc_auc_score
 
 GNN_MODELS = ("gcn", "sage", "gat", "degfair", "fairgnn", "nifty")
 STRUCTURAL = ("degree_tertile", "rarity", "degree_x_rarity")
@@ -62,6 +64,8 @@ def overall_metrics(y, s, pred):
     return {"n": int(len(y)), "positives": int(y.sum()),
             "auroc": float(roc_auc_score(y, s)) if two else None,
             "auprc": float(average_precision_score(y, s)) if two else None,
+            "accuracy": float(accuracy_score(y, pred)),
+            "f1": float(f1_score(y, pred, zero_division=0)),
             "brier": float(np.mean((s - y) ** 2)),
             "ece": ece(y, s), "fnr": fnr, "fpr": fpr}
 
@@ -72,6 +76,7 @@ def group_metrics(df, col, min_pos):
         y, s, p = d["label"].to_numpy(), d["score"].to_numpy(), d["pred"].to_numpy()
         fnr, fpr = rates(y, p)
         out[str(g)] = {"n": int(len(d)), "positives": int(y.sum()), "fnr": fnr, "fpr": fpr,
+                       "flag_rate": float(p.mean()),
                        "auroc": float(roc_auc_score(y, s)) if len(np.unique(y)) == 2 else None,
                        "low_count": bool(y.sum() < min_pos)}
     return out
@@ -137,6 +142,8 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", default="configs/paths.yaml")
     ap.add_argument("--demo", action="store_true")
+    ap.add_argument("--dataset", default=None,
+                    help="other dataset folder under work_dir (e.g. german); default MIMIC")
     ap.add_argument("--graph", default="clinical_k1")
     ap.add_argument("--split", type=int, default=0)
     ap.add_argument("--seed", type=int, default=0)
@@ -146,7 +153,7 @@ def main():
     args = ap.parse_args()
 
     cfg = yaml.safe_load(open(args.config))
-    data_dir = Path(cfg["work_dir"]) / ("demo" if args.demo else "full")
+    data_dir = Path(cfg["work_dir"]) / (args.dataset or ("demo" if args.demo else "full"))
     run_dir = data_dir / "runs" / args.graph / f"split{args.split}_seed{args.seed}"
     meta = pd.read_parquet(data_dir / "meta.parquet")
     nodes = pd.read_parquet(data_dir / "graphs" / args.graph / "nodes.parquet")
@@ -183,6 +190,9 @@ def main():
             audit["gaps"][col] = {
                 "eligible_groups": eligible, "fnr_gap": gap, "worst_group_fnr": worst,
                 "fnr_gap_ci95": ci([fnr_gap(df.iloc[b], col, eligible)[0] for b in boots]),
+                # Statistical parity: max-min share of each group flagged positive.
+                "sp_gap": (max(gm[g]["flag_rate"] for g in eligible) -
+                           min(gm[g]["flag_rate"] for g in eligible)) if len(eligible) > 1 else np.nan,
             }
             for g, m in gm.items():
                 rows.append({"model": name, "grouping": col, "group": g, **m})

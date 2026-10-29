@@ -39,3 +39,4 @@ __pycache__/
 
 *.err
 
+!results/demo2/*.csv

@@ -6,6 +6,7 @@ Usage (from the repo root, after cohort.py and graph.py):
     python src/train.py --graph clinical_knn10 --models mlp,gcn,fairgnn --sens rarity
 
 Models (all see the same input features; demographics are never inputs):
+    logreg  vanilla baseline: scikit-learn LogisticRegression, default settings
     mlp   2-layer MLP, the matched no-graph control for the GNNs
     xgb   XGBoost, the tabular baseline used by Tang et al.
     gcn   2-layer GCN (uses edge weights)
@@ -354,6 +355,18 @@ def train_xgb(X, y, masks, args):
     return clf.predict_proba(X)[:, 1], {"best_iteration": int(clf.best_iteration)}
 
 
+def train_logreg(X, y, masks, args):
+    """Vanilla baseline: scikit-learn LogisticRegression with default settings.
+
+    Only max_iter is raised (default 100 can stop before converging on these features);
+    no class weights, no tuning, no early stopping.
+    """
+    from sklearn.linear_model import LogisticRegression
+    clf = LogisticRegression(max_iter=1000, random_state=args.seed)
+    clf.fit(X[masks["train"]], y[masks["train"]])
+    return clf.predict_proba(X)[:, 1], {"n_iter": int(clf.n_iter_[0])}
+
+
 def threshold_for_sensitivity(y_val, s_val, sensitivity):
     """Highest threshold whose validation sensitivity is at least `sensitivity`."""
     pos = np.sort(s_val[y_val == 1])
@@ -370,10 +383,12 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", default="configs/paths.yaml")
     ap.add_argument("--demo", action="store_true")
+    ap.add_argument("--dataset", default=None,
+                    help="other dataset folder under work_dir (e.g. german); default MIMIC")
     ap.add_argument("--graph", default="clinical_k1", help="folder name under graphs/")
     ap.add_argument("--split", type=int, default=0)
     ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--models", default="mlp,xgb,gcn,sage,gat,degfair,fairgnn,nifty")
+    ap.add_argument("--models", default="logreg,mlp,xgb,gcn,sage,gat,degfair,fairgnn,nifty")
     ap.add_argument("--hidden", type=int, default=64)
     ap.add_argument("--dropout", type=float, default=0.5)
     ap.add_argument("--lr", type=float, default=0.01)
@@ -407,7 +422,7 @@ def main():
                           else ("cpu" if args.device == "auto" else args.device))
 
     cfg = yaml.safe_load(open(args.config))
-    data_dir = Path(cfg["work_dir"]) / ("demo" if args.demo else "full")
+    data_dir = Path(cfg["work_dir"]) / (args.dataset or ("demo" if args.demo else "full"))
     meta = pd.read_parquet(data_dir / "meta.parquet")
     features = pd.read_parquet(data_dir / "features.parquet")
     splits = pd.read_parquet(data_dir / "splits.parquet")
@@ -427,12 +442,17 @@ def main():
         sens = (nodes[f"rarity_{args.split}"] == "rare").to_numpy()
     sens = sens.astype(np.float32)
 
-    # Inputs: binary features as-is; length of stay log-transformed and standardized
-    # with TRAINING statistics only.
+    # Inputs: binary features as-is; non-binary features (length of stay in MIMIC; age,
+    # loan amount, etc. in German credit) are standardized with TRAINING statistics only.
+    # Length of stay is log-transformed first. On MIMIC this is identical to before.
     X = features.drop(columns="hadm_id").copy()
-    los = np.log1p(X["los_days"].to_numpy())
-    mu, sd = los[masks["train"]].mean(), los[masks["train"]].std() or 1.0
-    X["los_days"] = (los - mu) / sd
+    if "los_days" in X.columns:
+        X["los_days"] = np.log1p(X["los_days"].to_numpy())
+    for c in X.columns:
+        v = X[c].to_numpy()
+        if not np.isin(np.unique(v), [0.0, 1.0]).all():
+            mu, sd = v[masks["train"]].mean(), v[masks["train"]].std() or 1.0
+            X[c] = (v - mu) / sd
     X = X.to_numpy(dtype=np.float32)
 
     run_dir = data_dir / "runs" / args.graph / f"split{args.split}_seed{args.seed}"
@@ -448,6 +468,8 @@ def main():
         t0 = time.time()
         if name == "xgb":
             scores, info = train_xgb(X, y, masks, args)
+        elif name == "logreg":
+            scores, info = train_logreg(X, y, masks, args)
         else:
             scores, info = train_torch(name, X, y, edges["edge_index"], edges["edge_weight"],
                                        sens, masks, args, device)
@@ -464,6 +486,10 @@ def main():
         print(f"  {name:5s} val AUROC {m['val_auroc']:.3f} | test AUROC {m['test_auroc']:.3f} "
               f"| threshold {thr:.3f} | {m['seconds']}s")
 
+    # Training a subset of models (e.g. --models logreg) keeps the other models' entries.
+    if (run_dir / "run.json").exists():
+        previous = json.load(open(run_dir / "run.json")).get("models", {})
+        run["models"] = {**previous, **run["models"]}
     json.dump(run, open(run_dir / "run.json", "w"), indent=2, default=str)
     print(f"Saved predictions to {run_dir}")
 
