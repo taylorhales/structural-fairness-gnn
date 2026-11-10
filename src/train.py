@@ -32,6 +32,7 @@ Mitigations (ported from the authors' public code to this PyG setup, same width/
              siamese similarity loss between views plus the classification loss on both.
              Adaptation: the original flips the sensitive attribute in one view, but no
              sensitive attribute is an input here, so both views are perturbations only.
+             With --sens-input (the papers' setup) the counterfactual view is restored.
 
 Training is full-batch and transductive: all admissions are in the graph, the loss uses
 training admissions only, early stopping uses validation AUROC. The decision threshold is
@@ -306,15 +307,23 @@ def train_torch(kind, X, y, edge_index, edge_weight, sens, masks, args, device):
             lr=args.lr, weight_decay=args.weight_decay)
         sim = args.nifty_sim_coeff
 
-        def view():
+        def view(counterfactual=False):
             e, keep = dropout_edge(ei, p=args.nifty_drop_edge)
-            return perturb_features(x_t, args.nifty_drop_feature), e, ew[keep]
+            x = perturb_features(x_t, args.nifty_drop_feature)
+            if counterfactual:
+                # NIFTY's counterfactual view: flip the sensitive attribute (last column).
+                # perturb_features may have shifted that column, so rebuild it from x_t.
+                x = x.clone()
+                x[:, -1] = 1.0 - x_t[:, -1]
+            return x, e, ew[keep]
 
         def neg_cos(a, b):
             return -F.cosine_similarity(a[tr], b[tr].detach(), dim=-1).mean()
 
         def step():
-            v1, v2 = view(), view()
+            # Original NIFTY (sensitive attribute is an input): one perturbed view and one
+            # counterfactual view. Our adaptation (no sensitive input): two perturbed views.
+            v1, v2 = view(), view(counterfactual=args.sens_input)
             opt_sim.zero_grad()
             z1, z2 = g.embed(*v1), g.embed(*v2)
             p1, p2 = model.projection(z1), model.projection(z2)
@@ -405,8 +414,18 @@ def main():
                      help="low degree = degree < k * mean degree")
     mit.add_argument("--degfair-wf", type=float, default=1e-4, help="fairness loss weight")
     mit.add_argument("--degfair-wb", type=float, default=1e-4, help="regularizer weight")
-    mit.add_argument("--sens", default="degree", choices=["degree", "rarity"],
-                     help="fairgnn group: isolated/low-degree vs. rest, or rare vs. rest")
+    mit.add_argument("--sens", default="degree",
+                     choices=["degree", "rarity", "gender", "race", "dataset"],
+                     help="sensitive group for fairgnn (and nifty's counterfactual with "
+                          "--sens-input): degree = isolated/low-degree vs. rest; rarity = rare "
+                          "vs. rest; gender = female vs. male; race = non-White vs. White; "
+                          "dataset = the benchmark's own sensitive column")
+    mit.add_argument("--sens-input", action="store_true",
+                     help="paper setup: add the sensitive attribute as an input feature for "
+                          "EVERY model, and restore NIFTY's counterfactual view (flips it)")
+    ap.add_argument("--tag", default="",
+                    help="suffix for the run folder (split<k>_seed<s>_<tag>) so experimental "
+                         "runs never overwrite the main results")
     mit.add_argument("--fairgnn-alpha", type=float, default=10.0, help="covariance weight")
     mit.add_argument("--fairgnn-beta", type=float, default=1.0, help="adversary weight")
     mit.add_argument("--nifty-sim-coeff", type=float, default=0.5,
@@ -438,8 +457,16 @@ def main():
     assert (meta["hadm_id"].values == nodes["hadm_id"].values).all()
     if args.sens == "degree":
         sens = nodes["degree_tertile"].isin(["isolated", "low"]).to_numpy()
-    else:
+    elif args.sens == "rarity":
         sens = (nodes[f"rarity_{args.split}"] == "rare").to_numpy()
+    elif args.sens == "gender":
+        sens = meta["gender"].astype(str).str.upper().isin(["F", "FEMALE"]).to_numpy()
+    elif args.sens == "race":
+        sens = (meta["race_group"].astype(str) != "White").to_numpy()
+    else:  # dataset: the benchmark loader's own binary sensitive column
+        if "sensitive" not in meta.columns:
+            raise SystemExit("--sens dataset needs a 'sensitive' column (benchmarks.py writes it)")
+        sens = meta["sensitive"].to_numpy() == 1
     sens = sens.astype(np.float32)
 
     # Inputs: binary features as-is; non-binary features (length of stay in MIMIC; age,
@@ -454,8 +481,13 @@ def main():
             mu, sd = v[masks["train"]].mean(), v[masks["train"]].std() or 1.0
             X[c] = (v - mu) / sd
     X = X.to_numpy(dtype=np.float32)
+    if args.sens_input:
+        # Paper setup: the sensitive attribute is an input (always the LAST column, which
+        # NIFTY's counterfactual view flips).
+        X = np.hstack([X, sens[:, None]]).astype(np.float32)
 
-    run_dir = data_dir / "runs" / args.graph / f"split{args.split}_seed{args.seed}"
+    run_name = f"split{args.split}_seed{args.seed}" + (f"_{args.tag}" if args.tag else "")
+    run_dir = data_dir / "runs" / args.graph / run_name
     run_dir.mkdir(parents=True, exist_ok=True)
     print(f"Device: {device} | nodes: {len(y):,} | features: {X.shape[1]} | "
           f"edges: {edges['edge_index'].shape[1] // 2:,} | "

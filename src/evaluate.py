@@ -35,7 +35,7 @@ from sklearn.metrics import accuracy_score, average_precision_score, f1_score, r
 
 GNN_MODELS = ("gcn", "sage", "gat", "degfair", "fairgnn", "nifty")
 STRUCTURAL = ("degree_tertile", "rarity", "degree_x_rarity")
-DEMOGRAPHIC = ("gender", "race_group", "insurance")
+DEMOGRAPHIC_CANDIDATES = ("gender", "race_group", "insurance", "age_group")
 
 
 # ---------------------------------------------------------------- metrics
@@ -150,20 +150,26 @@ def main():
     ap.add_argument("--reference", default="mlp", help="matched no-graph model for delta_g")
     ap.add_argument("--min-positives", type=int, default=5)
     ap.add_argument("--bootstrap", type=int, default=1000)
+    ap.add_argument("--tag", default="", help="run-folder suffix used with train.py --tag")
     args = ap.parse_args()
 
     cfg = yaml.safe_load(open(args.config))
     data_dir = Path(cfg["work_dir"]) / (args.dataset or ("demo" if args.demo else "full"))
-    run_dir = data_dir / "runs" / args.graph / f"split{args.split}_seed{args.seed}"
+    run_name = f"split{args.split}_seed{args.seed}" + (f"_{args.tag}" if args.tag else "")
+    run_dir = data_dir / "runs" / args.graph / run_name
     meta = pd.read_parquet(data_dir / "meta.parquet")
     nodes = pd.read_parquet(data_dir / "graphs" / args.graph / "nodes.parquet")
 
-    groups = meta[["hadm_id", "subject_id", "gender", "race_group", "insurance"]].merge(
+    # Audit whichever demographic columns this dataset has (MIMIC: sex, race, insurance;
+    # German: sex; Bail: race; Credit: age). Columns that are all "n/a" are skipped.
+    DEMOGRAPHIC = tuple(c for c in DEMOGRAPHIC_CANDIDATES if c in meta.columns
+                        and meta[c].fillna("Missing").astype(str).nunique() > 1)
+    groups = meta[["hadm_id", "subject_id", *DEMOGRAPHIC]].merge(
         nodes[["hadm_id", "degree_tertile", f"rarity_{args.split}"]], on="hadm_id")
     groups = groups.rename(columns={f"rarity_{args.split}": "rarity"})
     groups["degree_x_rarity"] = groups["degree_tertile"] + "|" + groups["rarity"]
-    groups["insurance"] = groups["insurance"].fillna("Missing")
-    groups["gender"] = groups["gender"].fillna("Missing")
+    for c in DEMOGRAPHIC:
+        groups[c] = groups[c].fillna("Missing").astype(str)
 
     pred_files = sorted(run_dir.glob("*_preds.parquet"))
     if not pred_files:
