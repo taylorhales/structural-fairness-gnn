@@ -37,7 +37,7 @@ DATASETS = {
         "sensitive": lambda d: (d["WHITE"] == 0),          # 1 = non-White
         "group_col": "race_group",
         "group_names": {1: "Non-White", 0: "White"},
-        "drop": ["RECID", "WHITE"],
+        "drop": ["RECID", "WHITE", "TIME"],
         "label_desc": "rearrested (RECID = 1)",
     },
     "credit": {
