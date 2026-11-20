@@ -40,3 +40,8 @@ __pycache__/
 *.err
 
 !results/demo2/*.csv
+!results/mechanism/*.csv
+!results/mechanism_xgb/*.csv
+!results/mechanism_logreg/*.csv
+!results/why/*.csv
+!results/sweep/*.csv

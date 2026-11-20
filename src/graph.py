@@ -4,6 +4,7 @@ Usage (from the repo root, after cohort.py):
     python src/graph.py --demo
     python src/graph.py --source clinical --kappa 1.0              # global threshold
     python src/graph.py --source clinical --construction knn --k 10
+    python src/graph.py --source labs --construction knn --k 10 --mutual --unweighted
 
 Graph: each admission is a node. Edge weight w_ij = exp(-d(x_i, x_j)^2 / sigma^2),
 Gaussian kernel over Euclidean distance. Two sparsification rules (--construction):
@@ -42,8 +43,9 @@ import yaml
 # ---------------------------------------------------------------- edge features
 
 def edge_features(source: str, features: pd.DataFrame, meta: pd.DataFrame) -> np.ndarray:
-    if source == "labs":
-        cols = [c for c in features.columns if c.startswith("lab_")]
+    if source in ("labs", "diagnoses", "medications"):
+        prefix = {"labs": "lab_", "diagnoses": "dx_", "medications": "med_"}[source]
+        cols = [c for c in features.columns if c.startswith(prefix)]
         X = features[cols].to_numpy(dtype=np.float32)
     elif source == "clinical":
         cols = [c for c in features.columns if c.startswith(("dx_", "lab_", "med_"))]
@@ -121,8 +123,14 @@ def estimate_sigma(X, sq, n_sample_pairs, seed, sigma_rule):
 
 
 def build_knn_graph(X: np.ndarray, k: int, n_sample_pairs: int, block: int, seed: int,
-                    sigma_rule: str = "median"):
-    """k-nearest-neighbor graph with Gaussian weights, symmetrized by union."""
+                    sigma_rule: str = "median", mutual: bool = False):
+    """k-nearest-neighbor graph with Gaussian weights.
+
+    mutual=False: symmetrize by union (i-j kept if either picks the other); nobody is
+                  isolated and popular nodes become hubs.
+    mutual=True:  keep i-j only if BOTH pick each other; no hubs, but atypical nodes that
+                  nobody picks back can end up isolated.
+    """
     n = X.shape[0]
     k = min(k, n - 1)
     sq = (X ** 2).sum(1)
@@ -141,14 +149,18 @@ def build_knn_graph(X: np.ndarray, k: int, n_sample_pairs: int, block: int, seed
         wts.append(np.exp(-d2[rows - start, cols] / sigma ** 2))
     src, dst, wts = (np.concatenate(a) for a in (src, dst, wts))
 
-    # Undirected: keep each pair once (i < j), then mirror.
+    # Undirected: keep each pair once (i < j), then mirror. A pair chosen in both
+    # directions appears twice; mutual kNN keeps only those.
     lo, hi = np.minimum(src, dst), np.maximum(src, dst)
     key = lo.astype(np.int64) * n + hi
-    _, first = np.unique(key, return_index=True)
+    _, first, count = np.unique(key, return_index=True, return_counts=True)
+    if mutual:
+        first = first[count == 2]
     lo, hi, w = lo[first], hi[first], wts[first].astype(np.float32)
     edge_index = np.vstack([np.concatenate([lo, hi]), np.concatenate([hi, lo])])
     edge_weight = np.concatenate([w, w])
-    info = {"construction": "knn", "k": k, "sigma_rule": sigma_rule, "sigma": sigma,
+    info = {"construction": "mutual_knn" if mutual else "knn", "k": k,
+            "sigma_rule": sigma_rule, "sigma": sigma,
             "actual_density_pct": round(100.0 * len(lo) / max(n * (n - 1) / 2, 1), 4)}
     return edge_index, edge_weight, info
 
@@ -254,10 +266,16 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", default="configs/paths.yaml")
     ap.add_argument("--demo", action="store_true")
-    ap.add_argument("--source", default="clinical", choices=["clinical", "labs", "demographics"])
+    ap.add_argument("--source", default="clinical",
+                    choices=["clinical", "labs", "diagnoses", "medications", "demographics"],
+                    help="features that define patient similarity")
     ap.add_argument("--construction", default="global", choices=["global", "knn"])
     ap.add_argument("--kappa", type=float, default=1.0, help="global: keep top kappa%% of pairs")
     ap.add_argument("--k", type=int, default=10, help="knn: neighbors per admission")
+    ap.add_argument("--mutual", action="store_true",
+                    help="knn: keep an edge only if both admissions pick each other")
+    ap.add_argument("--unweighted", action="store_true",
+                    help="set every edge weight to 1 instead of the Gaussian similarity")
     ap.add_argument("--sigma", default="median", choices=["median", "std"])
     ap.add_argument("--rare-cover", type=float, default=0.10)
     ap.add_argument("--sample-pairs", type=int, default=200_000)
@@ -275,8 +293,16 @@ def main():
 
     if args.construction == "knn":
         name, desc = f"{args.source}_knn{args.k}", f"{args.k}-nearest-neighbor"
+        if args.mutual:
+            name, desc = name + "_mutual", "mutual " + desc
     else:
+        if args.mutual:
+            raise SystemExit("--mutual only applies to --construction knn")
         name, desc = f"{args.source}_k{args.kappa:g}", f"top {args.kappa:g}% of pairs"
+    if args.unweighted:
+        name, desc = name + "_unw", desc + ", unweighted"
+    # Default names are unchanged, so existing graphs (clinical_knn10, clinical_k1) keep
+    # their folders and are never overwritten by the sweep.
     out_dir = data_dir / "graphs" / name
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -284,10 +310,14 @@ def main():
     X = edge_features(args.source, features, meta)
     if args.construction == "knn":
         edge_index, edge_weight, info = build_knn_graph(X, args.k, args.sample_pairs,
-                                                        args.block, args.seed, args.sigma)
+                                                        args.block, args.seed, args.sigma,
+                                                        mutual=args.mutual)
     else:
         edge_index, edge_weight, info = build_graph(X, args.kappa, args.sample_pairs,
                                                     args.block, args.seed, args.sigma)
+    if args.unweighted:
+        edge_weight = np.ones_like(edge_weight)
+    info["weighting"] = "unweighted" if args.unweighted else "gaussian"
     info["graph_name"] = name
 
     print("[2/3] Computing degree, rarity, and homophily per node")
