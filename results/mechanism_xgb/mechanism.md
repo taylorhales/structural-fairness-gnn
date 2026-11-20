@@ -1,0 +1,66 @@
+# Mechanism: neighborhood mismatch (MIMIC-IV, test sets pooled over splits)
+
+Mismatch = own XGBoost score − neighbors' mean XGBoost score. Shift = GNN score − MLP score. Harmed = readmitted, caught by the MLP, missed by the GNN; helped = the reverse. A negative correlation means admissions that look riskier than their neighbors get pulled down.
+
+| Graph | Model | ρ(mismatch, shift) | Harmed / helped | Mismatch: harmed vs. helped | Nbr readmit rate: harmed vs. caught | Harmed by degree group (iso/low/mid/high) |
+|---|---|---|---|---|---|---|
+| clinical_knn10 | GCN | -0.354 | 244 / 232 | 0.043 vs. -0.015 | 0.137 vs. 0.355 | 0% / 40% / 32% / 29% |
+| clinical_knn10 | GraphSAGE | -0.236 | 201 / 201 | 0.027 vs. -0.014 | 0.135 vs. 0.353 | 0% / 38% / 39% / 23% |
+| clinical_knn10 | GAT | -0.400 | 254 / 257 | 0.043 vs. -0.021 | 0.131 vs. 0.357 | 0% / 47% / 36% / 17% |
+| clinical_knn10 | DegFairGNN | -0.410 | 237 / 241 | 0.052 vs. -0.021 | 0.132 vs. 0.355 | 0% / 48% / 35% / 16% |
+| clinical_knn10 | FairGNN | -0.487 | 295 / 376 | 0.080 vs. -0.017 | 0.178 vs. 0.355 | 0% / 39% / 34% / 27% |
+| clinical_knn10 | NIFTY | -0.562 | 275 / 342 | 0.082 vs. -0.015 | 0.150 vs. 0.356 | 0% / 46% / 33% / 21% |
+| clinical_knn5 | GCN | -0.385 | 249 / 216 | 0.041 vs. -0.019 | 0.116 vs. 0.354 | 0% / 40% / 32% / 28% |
+| clinical_knn5 | GraphSAGE | -0.302 | 213 / 213 | 0.027 vs. -0.019 | 0.114 vs. 0.352 | 0% / 41% / 33% / 26% |
+| clinical_knn5 | GAT | -0.378 | 261 / 269 | 0.048 vs. -0.023 | 0.113 vs. 0.356 | 0% / 46% / 33% / 20% |
+| clinical_knn5 | DegFairGNN | -0.418 | 266 / 279 | 0.066 vs. -0.020 | 0.122 vs. 0.355 | 0% / 43% / 35% / 22% |
+| clinical_knn5 | FairGNN | -0.438 | 293 / 370 | 0.066 vs. -0.017 | 0.157 vs. 0.353 | 0% / 41% / 34% / 25% |
+| clinical_knn5 | NIFTY | -0.498 | 294 / 343 | 0.069 vs. -0.016 | 0.160 vs. 0.354 | 0% / 43% / 32% / 25% |
+| clinical_knn20 | GCN | -0.309 | 240 / 252 | 0.040 vs. -0.013 | 0.142 vs. 0.350 | 0% / 35% / 36% / 28% |
+| clinical_knn20 | GraphSAGE | -0.237 | 164 / 193 | 0.024 vs. -0.015 | 0.141 vs. 0.345 | 0% / 38% / 38% / 23% |
+| clinical_knn20 | GAT | -0.374 | 298 / 256 | 0.051 vs. -0.021 | 0.136 vs. 0.355 | 0% / 44% / 39% / 17% |
+| clinical_knn20 | DegFairGNN | -0.412 | 273 / 249 | 0.063 vs. -0.018 | 0.138 vs. 0.353 | 0% / 47% / 39% / 14% |
+| clinical_knn20 | FairGNN | -0.536 | 336 / 426 | 0.092 vs. -0.016 | 0.194 vs. 0.351 | 0% / 32% / 39% / 29% |
+| clinical_knn20 | NIFTY | -0.567 | 281 / 357 | 0.079 vs. -0.015 | 0.149 vs. 0.352 | 0% / 38% / 36% / 26% |
+| clinical_knn50 | GCN | -0.338 | 242 / 299 | 0.060 vs. -0.017 | 0.135 vs. 0.338 | 0% / 36% / 40% / 24% |
+| clinical_knn50 | GraphSAGE | -0.275 | 153 / 251 | 0.032 vs. -0.013 | 0.147 vs. 0.332 | 0% / 36% / 43% / 21% |
+| clinical_knn50 | GAT | -0.431 | 262 / 306 | 0.065 vs. -0.018 | 0.129 vs. 0.340 | 0% / 51% / 37% / 12% |
+| clinical_knn50 | DegFairGNN | -0.475 | 264 / 298 | 0.062 vs. -0.018 | 0.136 vs. 0.340 | 0% / 49% / 35% / 16% |
+| clinical_knn50 | FairGNN | -0.594 | 291 / 446 | 0.105 vs. -0.017 | 0.171 vs. 0.338 | 0% / 37% / 40% / 23% |
+| clinical_knn50 | NIFTY | -0.618 | 275 / 411 | 0.090 vs. -0.015 | 0.160 vs. 0.338 | 0% / 32% / 37% / 31% |
+| clinical_knn10_mutual | GCN | -0.420 | 175 / 240 | 0.037 vs. -0.057 | 0.112 vs. 0.437 | 46% / 14% / 24% / 17% |
+| clinical_knn10_mutual | GraphSAGE | -0.341 | 225 / 249 | 0.022 vs. -0.049 | 0.188 vs. 0.434 | 56% / 17% / 15% / 12% |
+| clinical_knn10_mutual | GAT | -0.394 | 210 / 277 | 0.034 vs. -0.053 | 0.112 vs. 0.437 | 49% / 21% / 17% / 13% |
+| clinical_knn10_mutual | DegFairGNN | -0.423 | 219 / 284 | 0.033 vs. -0.047 | 0.221 vs. 0.431 | 59% / 16% / 16% / 8% |
+| clinical_knn10_mutual | FairGNN | -0.273 | 341 / 447 | 0.023 vs. -0.036 | 0.247 vs. 0.443 | 38% / 17% / 21% / 25% |
+| clinical_knn10_mutual | NIFTY | -0.325 | 267 / 357 | 0.035 vs. -0.038 | 0.275 vs. 0.436 | 36% / 26% / 23% / 15% |
+| clinical_k1 | GCN | -0.595 | 198 / 252 | 0.033 vs. -0.034 | 0.368 vs. 0.270 | 90% / 10% / 1% / 0% |
+| clinical_k1 | GraphSAGE | -0.128 | 165 / 229 | 0.002 vs. 0.003 | 0.191 vs. 0.283 | 70% / 10% / 12% / 9% |
+| clinical_k1 | GAT | -0.659 | 219 / 272 | 0.049 vs. -0.037 | 0.323 vs. 0.271 | 92% / 8% / 0% / 0% |
+| clinical_k1 | DegFairGNN | -0.609 | 237 / 306 | 0.042 vs. -0.036 | 0.343 vs. 0.271 | 92% / 7% / 0% / 0% |
+| clinical_k1 | FairGNN | -0.442 | 332 / 481 | 0.054 vs. -0.034 | 0.240 vs. 0.296 | 41% / 15% / 17% / 26% |
+| clinical_k1 | NIFTY | -0.487 | 272 / 364 | 0.021 vs. -0.027 | 0.275 vs. 0.273 | 83% / 8% / 4% / 4% |
+| clinical_knn10_unw | GCN | -0.418 | 235 / 275 | 0.050 vs. -0.017 | 0.136 vs. 0.358 | 0% / 46% / 31% / 23% |
+| clinical_knn10_unw | GraphSAGE | -0.315 | 180 / 237 | 0.038 vs. -0.018 | 0.147 vs. 0.354 | 0% / 49% / 31% / 19% |
+| clinical_knn10_unw | GAT | -0.472 | 259 / 286 | 0.055 vs. -0.025 | 0.144 vs. 0.359 | 0% / 54% / 31% / 15% |
+| clinical_knn10_unw | DegFairGNN | -0.521 | 266 / 280 | 0.055 vs. -0.022 | 0.145 vs. 0.360 | 0% / 56% / 30% / 14% |
+| clinical_knn10_unw | FairGNN | -0.501 | 329 / 437 | 0.066 vs. -0.019 | 0.201 vs. 0.358 | 0% / 40% / 32% / 29% |
+| clinical_knn10_unw | NIFTY | -0.551 | 305 / 399 | 0.078 vs. -0.018 | 0.174 vs. 0.360 | 0% / 45% / 30% / 25% |
+| labs_knn10 | GCN | -0.681 | 394 / 437 | 0.099 vs. -0.073 | 0.134 vs. 0.342 | 0% / 28% / 29% / 44% |
+| labs_knn10 | GraphSAGE | -0.220 | 145 / 229 | 0.016 vs. -0.044 | 0.183 vs. 0.324 | 0% / 36% / 32% / 32% |
+| labs_knn10 | GAT | -0.607 | 374 / 413 | 0.085 vs. -0.070 | 0.148 vs. 0.339 | 0% / 32% / 30% / 38% |
+| labs_knn10 | DegFairGNN | -0.690 | 396 / 421 | 0.107 vs. -0.077 | 0.138 vs. 0.342 | 0% / 32% / 28% / 40% |
+| labs_knn10 | FairGNN | -0.560 | 493 / 550 | 0.148 vs. -0.050 | 0.206 vs. 0.337 | 0% / 20% / 54% / 26% |
+| labs_knn10 | NIFTY | -0.678 | 391 / 471 | 0.140 vs. -0.072 | 0.144 vs. 0.341 | 0% / 26% / 24% / 50% |
+| diagnoses_knn10 | GCN | -0.531 | 305 / 369 | 0.055 vs. -0.033 | 0.150 vs. 0.309 | 0% / 21% / 36% / 44% |
+| diagnoses_knn10 | GraphSAGE | -0.083 | 171 / 244 | 0.022 vs. -0.013 | 0.154 vs. 0.302 | 0% / 36% / 36% / 29% |
+| diagnoses_knn10 | GAT | -0.578 | 330 / 393 | 0.072 vs. -0.041 | 0.136 vs. 0.312 | 0% / 35% / 38% / 26% |
+| diagnoses_knn10 | DegFairGNN | -0.609 | 367 / 393 | 0.077 vs. -0.043 | 0.143 vs. 0.313 | 0% / 38% / 38% / 23% |
+| diagnoses_knn10 | FairGNN | -0.668 | 435 / 519 | 0.065 vs. -0.028 | 0.225 vs. 0.305 | 0% / 13% / 30% / 57% |
+| diagnoses_knn10 | NIFTY | -0.678 | 345 / 451 | 0.054 vs. -0.030 | 0.173 vs. 0.309 | 0% / 19% / 34% / 47% |
+| medications_knn10 | GCN | -0.627 | 341 / 384 | 0.087 vs. -0.065 | 0.135 vs. 0.352 | 0% / 33% / 26% / 41% |
+| medications_knn10 | GraphSAGE | -0.143 | 197 / 227 | -0.002 vs. -0.029 | 0.209 vs. 0.338 | 0% / 28% / 48% / 24% |
+| medications_knn10 | GAT | -0.661 | 346 / 397 | 0.089 vs. -0.065 | 0.134 vs. 0.352 | 0% / 38% / 28% / 34% |
+| medications_knn10 | DegFairGNN | -0.629 | 372 / 384 | 0.088 vs. -0.062 | 0.146 vs. 0.353 | 0% / 41% / 27% / 32% |
+| medications_knn10 | FairGNN | -0.581 | 435 / 524 | 0.096 vs. -0.050 | 0.206 vs. 0.349 | 0% / 21% / 57% / 22% |
+| medications_knn10 | NIFTY | -0.660 | 408 / 456 | 0.107 vs. -0.058 | 0.167 vs. 0.352 | 0% / 38% / 24% / 39% |
