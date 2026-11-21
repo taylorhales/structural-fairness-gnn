@@ -45,3 +45,4 @@ __pycache__/
 !results/mechanism_logreg/*.csv
 !results/why/*.csv
 !results/sweep/*.csv
+!results/metrics/*.csv
