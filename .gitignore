@@ -48,3 +48,4 @@ __pycache__/
 !results/metrics/*.csv
 !results/metrics_platt/*.csv
 !results/mechanism_xgb_platt/*.csv
+!results/seeds/*.csv
