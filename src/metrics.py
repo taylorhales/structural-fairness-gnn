@@ -25,6 +25,12 @@ Bootstrap: patients (subject_id) are resampled with replacement inside each spli
 set, keeping all their admissions; each replicate averages the difference over the 5 splits,
 so the 95% CI is for the 5-split mean difference shown in the tables. Thresholds stay fixed.
 
+--calibrate platt (default none) recalibrates every model's scores on the validation
+set first, then resets each threshold on validation for 80% sensitivity. Brier and ECE then
+show calibrated values. Platt keeps each single model's AUROC, AUPRC and flagged set the
+same (isotonic is left out: its ties shift the 80%-sensitivity threshold), and only the gated models (which mix two models' scores) can change. Writes to
+results/metrics_<method>/ unless --out is given.
+
 Writes to --out (default results/metrics/):
   metrics.md          the three tables below, ready to paste
   metrics.csv         per model x split, all metrics
@@ -42,7 +48,7 @@ import pandas as pd
 import yaml
 from sklearn.metrics import average_precision_score, roc_auc_score
 
-from common import (GNNS, NAME, delta, fmt, load_graph, load_preds, md_table, ms,
+from common import (GNNS, NAME, calibrate, delta, fmt, load_graph, load_preds, md_table, ms,
                     neighbor_mean, threshold_for_sensitivity)
 from mechanism import Q_GRID, gate, tertile_groups
 
@@ -133,11 +139,13 @@ def main():
     ap.add_argument("--splits", type=int, default=5)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--boot", type=int, default=200, help="bootstrap replicates")
-    ap.add_argument("--out", default="results/metrics")
+    ap.add_argument("--calibrate", default="none", choices=["none", "platt"])
+    ap.add_argument("--out", default=None)
     args = ap.parse_args()
 
     data = Path(yaml.safe_load(open(args.config))["work_dir"]) / "full"
-    out = Path(args.out)
+    cal = args.calibrate
+    out = Path(args.out or ("results/metrics" if cal == "none" else f"results/metrics_{cal}"))
     out.mkdir(parents=True, exist_ok=True)
     gnns = [m.strip() for m in args.models.split(",") if m.strip()]
     gated = [m.strip() for m in args.gated.split(",") if m.strip()]
@@ -164,7 +172,11 @@ def main():
             if d is None or d["score"].isna().any():
                 print(f"split {k}: no {m} predictions, skipped")
                 continue
-            P[m] = (d["score"].to_numpy(float), d["pred"].to_numpy().astype(int))
+            sc_m, pr_m = d["score"].to_numpy(float), d["pred"].to_numpy().astype(int)
+            if cal != "none":
+                sc_m = calibrate(sc_m, y_all, val, cal)
+                pr_m = (sc_m >= threshold_for_sensitivity(y_all[val], sc_m[val])).astype(int)
+            P[m] = (sc_m, pr_m)
         if "mlp" not in P:
             continue
         mm = args.mismatch_model
@@ -252,7 +264,8 @@ def main():
           "Every model at its own validation threshold for 80% sensitivity. Precision = share "
           "of flagged admissions that were readmitted; 'flagged per caught' = admissions flagged "
           "for each readmission caught. Brier and ECE: lower is better. Gate: mismatch from "
-          f"{NAME[args.mismatch_model]} scores; q per split shown below.\n",
+          f"{NAME[args.mismatch_model]} scores; q per split shown below. Calibration: "
+          f"{cal}{' (fitted on validation)' if cal != 'none' else ''}.\n",
           "Test sensitivity isn't exactly 80% (the threshold comes from validation), so "
           "specificity and precision at each model's own threshold partly reflect different "
           "sensitivities. The last two columns fix sensitivity at 80% on the test set itself, "

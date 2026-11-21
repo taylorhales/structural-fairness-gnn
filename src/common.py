@@ -93,3 +93,26 @@ def load_audits(run_root: Path, model: str, n_splits=5, seed=0):
         if f.exists():
             out.append(json.load(open(f)))
     return out
+
+
+def calibrate(scores, y, fit_mask, method="none"):
+    """Recalibrate risk scores, fitted on `fit_mask` rows (validation) and applied to all.
+
+    platt: logistic regression on logit(score); strictly increasing, so rankings and the
+           set flagged at a sensitivity-based threshold are unchanged.
+    isotonic: monotone step function; can create ties, so the flagged set can shift a little.
+    """
+    if method == "none":
+        return scores
+    s = np.clip(scores.astype(float), 1e-6, 1 - 1e-6)
+    if method == "platt":
+        from sklearn.linear_model import LogisticRegression
+        z = np.log(s / (1 - s)).reshape(-1, 1)
+        lr = LogisticRegression(C=1e6, max_iter=1000).fit(z[fit_mask], y[fit_mask])
+        return lr.predict_proba(z)[:, 1]
+    if method == "isotonic":
+        from sklearn.isotonic import IsotonicRegression
+        iso = IsotonicRegression(out_of_bounds="clip", y_min=0, y_max=1)
+        iso.fit(s[fit_mask], y[fit_mask])
+        return iso.predict(s)
+    raise ValueError(method)

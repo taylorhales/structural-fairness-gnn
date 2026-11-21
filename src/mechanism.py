@@ -42,6 +42,12 @@ patients whose MLP score happens to be high are over-selected, and almost any ot
 would look worse on them (regression to the mean). With another model, that coincidence goes
 away. Non-default runs write to results/mechanism_<model>/ so the default results stay as is.
 
+--calibrate platt (default none) recalibrates every model's scores on the validation
+set before anything else (mismatch, gate, thresholds), so the GNN and the MLP are on the same
+probability scale when the gate mixes them. Platt keeps each model's ranking, so single-model
+results are unchanged (isotonic is left out: its ties shift the 80%-sensitivity threshold); only the gate (which mixes two models) and mismatch values can move.
+Calibrated runs write to results/mechanism_<model>_<method>/.
+
 Neighbors' readmission rate uses training labels only (diagnostic, not used by the method).
 Everything written is aggregate; nothing patient-level.
 """
@@ -54,8 +60,8 @@ import pandas as pd
 import yaml
 from scipy.stats import spearmanr
 
-from common import (GNNS, NAME, auroc, delta, fmt, fnr, load_graph, load_preds, md_table,
-                    ms, neighbor_mean, threshold_for_sensitivity)
+from common import (GNNS, NAME, auroc, calibrate, delta, fmt, fnr, load_graph, load_preds,
+                    md_table, ms, neighbor_mean, threshold_for_sensitivity)
 
 GRAPHS = ["clinical_knn10", "clinical_knn5", "clinical_knn20", "clinical_knn50",
           "clinical_knn10_mutual", "clinical_k1", "clinical_knn10_unw",
@@ -98,13 +104,19 @@ def main():
                     help="largest validation high-mismatch delta the gate accepts")
     ap.add_argument("--mismatch-model", default="mlp", choices=["mlp", "logreg", "xgb"],
                     help="no-graph model whose scores define mismatch (MLP stays the reference)")
+    ap.add_argument("--calibrate", default="none", choices=["none", "platt"],
+                    help="recalibrate scores on validation before gating")
     ap.add_argument("--out", default=None,
-                    help="default results/mechanism, or results/mechanism_<model>")
+                    help="default results/mechanism, or results/mechanism_<model>[_<method>]")
     args = ap.parse_args()
 
     data = Path(yaml.safe_load(open(args.config))["work_dir"]) / "full"
     mm = args.mismatch_model
-    out = Path(args.out or ("results/mechanism" if mm == "mlp" else f"results/mechanism_{mm}"))
+    cal = args.calibrate
+    default_out = "results/mechanism" if mm == "mlp" else f"results/mechanism_{mm}"
+    if cal != "none":
+        default_out = f"results/mechanism_{mm}_{cal}"
+    out = Path(args.out or default_out)
     MM_NAME = {"mlp": "MLP", "logreg": "logistic regression", "xgb": "XGBoost"}[mm]
     out.mkdir(parents=True, exist_ok=True)
     models = [m.strip() for m in args.models.split(",") if m.strip()]
@@ -143,6 +155,11 @@ def main():
                 test, val, train = split == "test", split == "val", split == "train"
                 s_mlp, s_gnn = mlp["score"].to_numpy(float), gnn["score"].to_numpy(float)
                 p_mlp, p_gnn = mlp["pred"].to_numpy(), gnn["pred"].to_numpy()
+                if cal != "none":
+                    s_mlp = calibrate(s_mlp, y_all, val, cal)
+                    s_gnn = calibrate(s_gnn, y_all, val, cal)
+                    p_mlp = (s_mlp >= threshold_for_sensitivity(y_all[val], s_mlp[val])).astype(int)
+                    p_gnn = (s_gnn >= threshold_for_sensitivity(y_all[val], s_gnn[val])).astype(int)
 
                 if mm == "mlp":
                     s_ref = s_mlp
@@ -158,7 +175,7 @@ def main():
                             print(f"skipping {graph} split {k}: no {mm} predictions")
                             warned.add((graph, k))
                         continue
-                    s_ref = ref["score"].to_numpy(float)
+                    s_ref = calibrate(ref["score"].to_numpy(float), y_all, val, cal)
                 nbr_ref = neighbor_mean(s_ref, src, dst, w, n)
                 mismatch = s_ref - nbr_ref                      # NaN for isolated nodes
                 y_train = np.where(train, y_all, np.nan).astype(float)
