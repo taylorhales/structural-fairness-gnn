@@ -62,3 +62,27 @@ Holding patients, features and model fixed and changing only the graph moves the
 \subsection{Error and subgroup analysis: who is harmed}
 \label{sec:res-who}
 Among low-degree readmitted test patients (seed 0, 5 splits pooled), GAT misses 120 that the MLP catches and catches 69 that the MLP misses, 51 additional missed readmissions; DegFairGNN and NIFTY show nearly the same net (51 and 49). Harmed patients are over-represented among circulatory (1.56$\times$), respiratory (1.61$\times$) and injury or poisoning (1.47$\times$) principal diagnoses (Table~\ref{tab:who}).
+
+\subsection{Beyond the CSDS 347 Requirements}
+\label{sec:res-beyond}
+Table~\ref{tab:beyond} lists the analyses that go beyond the CSDS 347 requirements, where each is reported, and the code and saved results that reproduce it in the artifact.
+
+\begin{table}[!ht]
+  \caption{Work beyond the CSDS 347 requirements. Code is in \texttt{src/}, saved results in \texttt{results/final/}; \texttt{scripts/make\_report\_\allowbreak results.sh} regenerates all of them.}
+  \label{tab:beyond}
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{@{}lllll@{}}
+    \toprule
+    Type & Analysis & Reported in & Code & Results \\
+    \midrule
+    Variance        & 15 runs (5 splits $\times$ 3 seeds)    & Tables~\ref{tab:main}, \ref{tab:seeds}  & \texttt{seeds\_summary.py}       & \texttt{seeds/} \\
+    Ablation        & Model used to measure mismatch         & Table~\ref{tab:ablation}                & \texttt{mechanism.py}            & \texttt{robustness/} \\
+    Stress test     & Ten graph constructions                & Table~\ref{tab:construction}            & \texttt{sweep\_summary.py}       & \texttt{sweep/} \\
+    Significance    & Patient-clustered bootstrap CIs        & Table~\ref{tab:ci}                      & \texttt{metrics.py}              & \texttt{metrics/} \\
+    Generality      & German credit and Credit               & Tables~\ref{tab:other}, \ref{tab:why}   & \texttt{why\_analysis.py}        & \texttt{why/} \\
+    Baseline check  & Fair GNNs in their original setups     & Table~\ref{tab:paper-setup}             & \texttt{train.py -{}-sens-input} & \texttt{tips/} \\
+    Calibration     & Error before and after Platt scaling   & Table~\ref{tab:calibration}             & \texttt{metrics.py}              & \texttt{robustness/} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
