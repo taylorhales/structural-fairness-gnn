@@ -74,7 +74,7 @@ quick reproduction.
 
 **Any machine (Linux, macOS, Windows/WSL), CPU:**
 ```bash
-git clone https://github.com/<your-github-username>/structural-fairness-gnn.git
+git clone https://github.com/taylorhales/structural-fairness-gnn.git
 cd structural-fairness-gnn
 python3.11 -m venv .venv && source .venv/bin/activate
 pip install -r requirements-cpu.txt        # pinned versions, CPU build of PyTorch 2.5.1
@@ -82,7 +82,7 @@ pip install -r requirements-cpu.txt        # pinned versions, CPU build of PyTor
 
 **CWRU Markov cluster (GPU, full data):**
 ```bash
-git clone https://github.com/<your-github-username>/structural-fairness-gnn.git
+git clone https://github.com/taylorhales/structural-fairness-gnn.git
 cd structural-fairness-gnn
 bash scripts/setup.sh            # conda env (Python 3.11, CUDA 12.1 wheels from requirements.txt),
                                  # private data folder, config, demo data; --full for MIMIC-IV
