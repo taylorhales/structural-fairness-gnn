@@ -1,4 +1,4 @@
-%% How mismatch is measured. High-mismatch Delta, kNN graph, seed 0. Sources: results/final/mechanism/, results/final/robustness/ (summarized in results/final/KEY_NUMBERS.md, section 4)
+%% How mismatch is measured. High-mismatch Delta, kNN graph, seed 0. Source: KEY_NUMBERS.md section 4
 \begin{table}[!ht]
   \caption{High-mismatch $\Delta$ depends on which no-graph model measures mismatch. Using the reference MLP itself double-counts its errors and roughly doubles the effect; an independent model (XGBoost, main setting) or logistic regression gives similar, smaller values. kNN graph, seed 0, 5 splits.}
   \label{tab:ablation}
