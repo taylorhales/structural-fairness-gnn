@@ -1,0 +1,11 @@
+\section{Conclusion}
+\label{sec:conclusion}
+A patient-similarity graph can make a readmission model miss more of the patients who most need follow-up, while the standard fairness audit reports the opposite. Comparing each GNN with its matched no-graph twin, we found that GAT and three published fair-GNN methods miss 3.0--4.5 more of every 100 readmitted low-degree patients. We traced the harm to neighborhood mismatch, which identifies the harmed patients across ten graph constructions even as the harmed degree group changes. A mismatch-gated fallback removes most of this harm without retraining, at a small accuracy cost. On this task, a strong model without any graph is just as accurate, so the first question for a clinical graph model is whether the graph is needed at all.
+
+\section*{Artifact Availability}
+\label{sec:artifact}
+Code, configurations and experiment scripts are at \todo{GitHub URL}. A single script, \texttt{make\_report\_\allowbreak results.sh}, regenerates every number, table and figure in this report from saved predictions. A CPU demo runs on the open MIMIC-IV Demo dataset; full MIMIC-IV requires the reader's own PhysioNet credentials.
+
+\section*{Ethics and Data Statement}
+MIMIC-IV was accessed under each author's own PhysioNet data use agreement. Patient-level data stayed in access-restricted storage and was never committed or shared. Only aggregate results are reported, with cells of fewer than 10 patients suppressed. Demographic attributes were used only for the comparison audit, never as model inputs.
+\todo{Author contributions, if required: one sentence per author.}

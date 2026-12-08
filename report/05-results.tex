@@ -1,0 +1,65 @@
+\section{Results}
+\label{sec:results}
+
+\input{tables/main_results}
+
+\subsection{RQ1: The graph causes harm that standard metrics hide}
+\label{sec:res-harm}
+GCN and GraphSAGE do little harm to low-degree patients ($\dg = +0.009$; Table~\ref{tab:main}, Figure~\ref{fig:harm-mech}a). GAT misses 3.0 more of every 100 readmitted low-degree patients than its matched MLP (13/15 runs positive). All three published fair-GNN methods are \emph{worse}: DegFairGNN $+0.031$ (15/15), NIFTY $+0.037$ (15/15) and FairGNN $+0.045$ (14/15). The harm is mirrored by a benefit to high-degree patients (GAT: $-0.053$). The graph moves misses from the well-connected group onto the sparsely connected one.
+
+\input{tables/gaps}
+
+Standard audits miss this (Table~\ref{tab:gaps}). The degree FNR gap \emph{falls} from 0.226 for the MLP to 0.142--0.152 for GAT and the fair GNNs, and the SP gap falls with it, so the most harmful models look the fairest. The reason is base rates. Low-degree admissions are readmitted 30.1\% of the time and high-degree 18.0\%, so even the MLP misses low-degree readmissions far less often (10.0\% vs.\ 31.7\%). Pulling low-degree scores down moves their miss rate toward the high-degree one, which closes the gap while more of the higher-risk group goes without follow-up. The sex FNR gap (0.020--0.049) does not reveal the problem either.
+
+\paragraph{The matched reference matters.} XGBoost, which ignores the graph, has $\dg = +0.003$ (9/15, consistent with no effect). Logistic regression, which also ignores the graph, has $+0.026$ (15/15): two \emph{unmatched} models can differ as much as GAT does. This is why \dg{} uses a matched twin, and why we attribute the harm to the graph only together with the mechanism evidence below.
+
+\begin{figure}[t]
+  \centering
+  \begin{minipage}[t]{0.49\textwidth}\centering
+    \includegraphics[width=\linewidth]{figures/harm}\\[-2pt]{\small (a)}
+  \end{minipage}\hfill
+  \begin{minipage}[t]{0.49\textwidth}\centering
+    \includegraphics[width=\linewidth]{figures/tertiles}\\[-2pt]{\small (b)}
+  \end{minipage}
+  \caption{(a) Low-degree \dg{} over 15 runs, with the number of runs in which it is positive. Gray: no graph; blue: vanilla GNNs; orange: fair GNNs. Logistic regression is not matched to the MLP (\S\ref{sec:disc-threats}). (b) $\Delta$ by mismatch tertile (kNN graph, seed 0): every model helps patients who look healthier than their neighbors and harms those who look sicker.}
+  \Description{(a) Horizontal bars: XGBoost near zero, GCN and GraphSAGE 0.009, GAT 0.030, DegFairGNN 0.031, NIFTY 0.037, FairGNN 0.045, logistic regression 0.026. (b) Grouped bars for six models: low-mismatch bars negative, mid near zero, high-mismatch bars positive.}
+  \label{fig:harm-mech}
+\end{figure}
+
+\subsection{RQ2: Neighborhood mismatch drives the harm}
+\label{sec:res-mechanism}
+Replacing degree groups with mismatch tertiles gives the same pattern for every model (Figure~\ref{fig:harm-mech}b). Patients who look healthier than their neighbors are \emph{helped}: GAT catches 8.7 more per 100 of them than the MLP. Patients who look sicker are \emph{harmed}: GAT misses 4.6 more per 100. High-mismatch $\Delta$ is positive in every split for all six models. Harmed patients have higher mismatch than helped ones (GAT: $+0.026$ vs.\ $-0.022$), and their neighbors were readmitted far less often in training (13.1\% vs.\ 35.7\% for patients both models catch). Across ten graphs and six models, the correlation between mismatch and the GNN$-$MLP score shift is negative in all 60 pairs (GAT on the main graph: $\rho = -0.41$). On the 54 pairs whose graphs leave most admissions connected, the high-mismatch tertile is harmed in every split in 50, and in 4 of 5 splits in the rest.
+
+\paragraph{Ablation: measuring mismatch.} Measuring mismatch with the reference MLP itself roughly doubles the effect (GAT $+0.085$ instead of $+0.046$; Table~\ref{tab:ablation}), because it counts the MLP's chance errors twice (\S\ref{sec:method-mismatch}). With an independent model, XGBoost or logistic regression, the effect is about half as large and still positive in every split, and calibration barely changes it. We report the conservative XGBoost version throughout.
+
+\subsection{RQ3: Construction decides who is harmed; mismatch finds them}
+\label{sec:res-construction}
+Holding patients, features and model fixed and changing only the graph moves the harmed group (Table~\ref{tab:construction}). On kNN graphs at every $k$, low-degree patients are harmed. On the mutual kNN graph, the 8,612 admissions left isolated are harmed. On the labs-only graph, the harm moves to the \emph{high}-degree hubs. Edge weighting matters too: the same GAT is nearly twice as harmful on the unweighted graph ($+0.047$ vs.\ $+0.028$). A fix aimed at a fixed degree group would need re-aiming for every construction. Mismatch identifies the harmed patients in 9 of 10 graphs, with GAT's high-mismatch $\Delta$ between $+0.039$ and $+0.114$ in every split. The exception is the global top-1\% graph, where 76\% of admissions are isolated. Those patients have no neighborhood to compare against, and the gate sends them to the MLP by construction.
+
+\subsection{RQ4: The gate removes most of the harm at a small cost}
+\label{sec:res-gate}
+\begin{figure}[t]
+  \centering
+  \begin{minipage}[t]{0.49\textwidth}\centering
+    \includegraphics[width=\linewidth]{figures/gate}\\[-2pt]{\small (a)}
+  \end{minipage}\hfill
+  \begin{minipage}[t]{0.49\textwidth}\centering
+    \includegraphics[width=\linewidth]{figures/tradeoff}\\[-2pt]{\small (b)}
+  \end{minipage}
+  \caption{(a) Before (orange) and after (blue) the gate, mean over 15 runs: low-degree \dg{} and AUROC, with the MLP and XGBoost for reference. (b) Trade-off as the switched share $q$ grows (seed 0, test set; descriptive, since $q$ is chosen on validation). $q=1$ is the MLP alone.}
+  \Description{(a) Dot-and-arrow chart: low-degree harm drops to near zero for every model; AUROC drops about 0.005 for vanilla GNNs and rises to 0.714 for FairGNN and NIFTY. (b) High-mismatch harm falls steeply up to q = 0.3 while AUROC stays near 0.72, then AUROC falls to 0.716 at q = 1.}
+  \label{fig:gate}
+\end{figure}
+
+\paragraph{Before vs.\ after.} The gate reduces low-degree \dg{} for every model (Figure~\ref{fig:gate}a, Table~\ref{tab:main}): from $+0.030$ to $+0.006$ for GAT (13/15 runs improved) and from $+0.031$ to $+0.009$ for DegFairGNN (15/15). High-mismatch $\Delta$ falls to about $+0.012$ for the four GNNs it does not fully replace. For the vanilla GNNs and DegFairGNN the cost is about 0.005 AUROC and 1.3--1.8 points of specificity. For FairGNN and NIFTY, validation chooses $q=1$ in 14 of 15 runs, so the gate falls back to the MLP and \emph{gains} 0.029--0.043 AUROC. The published fixes keep their harm and lose 3--4 AUROC points relative to the MLP.
+
+\paragraph{Trade-off.} Most of the benefit comes from switching the top 20--30\% of patients by mismatch (Figure~\ref{fig:gate}b). At $q=0.3$, GAT's high-mismatch $\Delta$ falls from $+0.046$ to $+0.013$ while AUROC moves only from 0.722 to 0.721. Beyond that, harm falls slowly while accuracy drops toward the MLP's.
+
+\paragraph{Is the graph worth it?} Bootstrap CIs (Table~\ref{tab:ci}) show that gated GCN, GraphSAGE and DegFairGNN keep a small but significant AUROC advantage over the MLP ($+0.004$ to $+0.005$). Gated GAT does not ($+0.001$, n.s.). But XGBoost, with no graph, matches every GNN on AUROC and beats GCN, GAT and DegFairGNN on AUPRC by about 0.02 in all 15 runs, and every gated model is significantly below XGBoost. On this task, the gate is a way to use a graph model safely if one is required. It is not a reason to use one.
+
+\paragraph{Why the fair GNNs fail.} Compared with their GCN backbone, all three fair-GNN methods narrow the degree gaps partly by \emph{lowering} the low-degree group's mean score ($-0.018$ to $-0.033$; Table~\ref{tab:why}). That group has the higher base rate, so \dg{} rises from $+0.011$ to $+0.024$--$+0.042$. Their objectives treat a difference between groups as unfairness, but in clinical data part of it is real risk. On German credit and Credit, no GNN beats XGBoost either, and on Credit, where low-degree clients are the \emph{lower}-risk group, \dg{} stays within $\pm0.02$ (Tables~\ref{tab:other} and~\ref{tab:paper-setup}).
+
+\subsection{Error and subgroup analysis: who is harmed}
+\label{sec:res-who}
+Among low-degree readmitted test patients (seed 0, 5 splits pooled), GAT misses 120 that the MLP catches and catches 69 that the MLP misses, 51 additional missed readmissions; DegFairGNN and NIFTY show nearly the same net (51 and 49). Harmed patients are over-represented among circulatory (1.56$\times$), respiratory (1.61$\times$) and injury or poisoning (1.47$\times$) principal diagnoses (Table~\ref{tab:who}).
+\todo{Partner (optional): 1--2 sentences on what these groups have in common clinically.}

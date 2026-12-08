@@ -1,0 +1,16 @@
+%% Other datasets, structural setup, 5 runs (seed 0). Sources: results/final/why/why.md (Q1, Q3), results/final/tips/
+\begin{table}[!ht]
+  \caption{The graph adds little beyond the features on all three datasets (structural setup, seed 0, 5 splits). Homophily: share of edges joining same-label nodes (chance in parentheses). Neighbor AUROC: how well neighbors' training labels alone predict a node's label.}
+  \label{tab:other}
+  \small
+  \setlength{\tabcolsep}{3pt}
+  \begin{tabular}{@{}lccccc@{}}
+    \toprule
+    Dataset & Homophily & \shortstack{Neighbor\\AUROC} & MLP & XGBoost & Best GNN \\
+    \midrule
+    MIMIC-IV      & 0.714 (0.641) & 0.644 & 0.716 & 0.726 & 0.725 (GCN) \\
+    German credit & 0.587 (0.580) & 0.642 & 0.717 & 0.717 & 0.712 (SAGE) \\
+    Credit        & 0.740 (0.655) & 0.744 & 0.765 & 0.770 & 0.764 (SAGE) \\
+    \bottomrule
+  \end{tabular}
+\end{table}

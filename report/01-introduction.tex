@@ -1,0 +1,31 @@
+\section{Introduction}
+\label{sec:intro}
+
+Medicare's Hospital Readmissions Reduction Program reduces payments to hospitals with more 30-day readmissions than expected, to push hospitals to improve discharge planning and follow-up~\cite{cms_hrrp}. Because intensive follow-up cannot be given to every patient, hospitals use risk models to decide who receives it. In this setting the \emph{false negative} is the harm: a missed high-risk patient does not get follow-up.
+\todo{Partner (optional): 1--2 sentences on what follow-up looks like in practice, with a clinical citation.}
+
+A growing line of work builds these models as graph neural networks (GNNs) over \emph{patient-similarity graphs}, in which each admission is linked to similar admissions and its prediction aggregates information from those neighbors~\cite{tang2023mmstgnn}. A patient's score then depends on \emph{who they are connected to}. Clinical fairness audits usually check demographic groups. They do not check whether the graph, a modeling choice the patient never sees, makes some patients more likely to be missed.
+
+\paragraph{A motivating example.}
+In a $k$-nearest-neighbor graph over MIMIC-IV~\cite{johnson2023mimiciv}, some readmitted low-degree patients are flagged by a no-graph neural network (MLP) but missed by a graph attention network (GAT) with the same features and training. On average GAT lowers their risk score from 0.48 to 0.32, below the cutoff (Figure~\ref{fig:teaser}). They have about as many neighbors as readmitted patients both models catch (10.4 vs.\ 10.9). The difference is that only 15\% of their neighbors were readmitted, against 40\%. Averaging with healthier neighbors pulls them under the line. Among low-degree readmitted test patients, GAT misses 120 that the MLP catches and catches only 69 that the MLP misses.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.6\textwidth]{figures/teaser}
+  \caption{The failure mode. (a) A readmitted patient whose own risk is high but whose neighbors look healthy. (b) Message passing averages them toward their neighbors, below the cutoff. The scores 0.48 and 0.32 are averages for low-degree readmitted patients that GAT misses and the matched MLP catches; the neighbor scores in (a) are illustrative.}
+  \Description{Left: an orange node labeled 0.48 linked to four nodes with scores between 0.10 and 0.20. Right: the no-graph score 0.48 above a dashed cutoff line and the GNN score 0.32 below it.}
+  \label{fig:teaser}
+\end{figure}
+
+\paragraph{The gap.}
+Work on fairness in GNNs measures \emph{gaps between groups}, most often low- vs.\ high-degree nodes~\cite{liu2023degfair,kang2022rawlsgcn,subramonian2024degree}, and mitigation methods try to close them~\cite{liu2023degfair,dai2021fairgnn,agarwal2021nifty}. In clinical data, groups differ in base rates. In our cohort, low-degree admissions are readmitted 30\% of the time and high-degree admissions 18\%, so even a model without a graph misses them at different rates. A between-group gap therefore mixes harm \emph{caused by the graph} with differences that exist without it, and closing the gap can make the sicker group worse off. No existing audit asks whether the graph made a group worse off than the same model without it, why, or whether the graph is worth using.
+
+\paragraph{Contributions.}
+We study \emph{structural fairness}: using a graph should not make any group of patients more likely to be missed than the same model without the graph.
+\begin{enumerate}
+  \item \textbf{An audit of graph-attributable harm.} \dg{} measures the extra miss rate a GNN imposes on a group relative to a matched no-graph model (\S\ref{sec:method-audit}). GAT and all three published fair-GNN methods raise low-degree misses by 3.0--4.5 points, while the standard degree FNR gap shrinks (\S\ref{sec:res-harm}).
+  \item \textbf{The mechanism.} The harm is driven by \emph{neighborhood mismatch}, a label-free quantity. It predicts the direction of score shifts in all 60 graph--model pairs we test and identifies the harmed patients across ten graph constructions, although the harmed degree group changes (\S\ref{sec:res-mechanism}). An ablation shows that a naive version of this analysis overstates the effect about 2$\times$.
+  \item \textbf{Evidence that standard fixes mislead here.} Fair-GNN methods shrink group gaps by lowering the high-risk group's scores, which \emph{increases} graph-attributable harm (\S\ref{sec:res-gate}).
+  \item \textbf{A label-free, post-hoc fix.} A \emph{mismatch-gated fallback} removes about 80\% of GAT's low-degree harm at a cost of 0.005 AUROC, without retraining or demographics (\S\ref{sec:method-gate}, \S\ref{sec:res-gate}). We also report its limits, including that a tabular model without any graph matches the GNNs' accuracy.
+\end{enumerate}
+A script that regenerates every reported number is released with the code (\S\ref{sec:artifact}).

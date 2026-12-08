@@ -1,10 +1,13 @@
 # Final report results
 
-Generated 2026-11-21 16:32 by scripts/make_report_results.sh from commit 4a468cc.
+Generated 2026-12-08 13:26 by scripts/make_report_results.sh from commit 051e8be.
 WARNING: uncommitted code changes when this ran:
 ```
-?? scripts/report_results.sh
-?? src/key_numbers.py
+D  scripts/report_results.sh
+ M src/mechanism.py
+ M src/train.py
+?? scripts/get_demo_data.py
+?? scripts/make_report_results.sh
 ```
 
 Settings: MIMIC-IV baseline graph clinical_knn10 (kNN, k = 10), 5 patient-level splits;

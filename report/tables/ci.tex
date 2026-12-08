@@ -1,0 +1,32 @@
+%% Bootstrap CIs, seed 0, patient-clustered, 200 replicates. Source: results/final/metrics/differences.csv
+\begin{table}[!ht]
+  \caption{Accuracy differences with 95\% patient-clustered bootstrap CIs (seed 0, 5 splits). * = CI excludes 0.}
+  \label{tab:ci}
+  \small
+  \setlength{\tabcolsep}{3pt}
+  \begin{tabular}{@{}llcc@{}}
+    \toprule
+    Model & Comparison & $\Delta$AUROC & $\Delta$AUPRC \\
+    \midrule
+    GCN        & gate $-$ GCN   & $-$0.005* & $+$0.002 \\
+               & gate $-$ MLP   & $+$0.004* & $+$0.009* \\
+               & gate $-$ XGB   & $-$0.006* & $-$0.018* \\
+               & GCN $-$ XGB    & $-$0.001  & $-$0.020* \\
+    \midrule
+    GraphSAGE  & gate $-$ SAGE  & $-$0.004* & $-$0.005* \\
+               & gate $-$ MLP   & $+$0.005* & $+$0.016* \\
+               & gate $-$ XGB   & $-$0.005* & $-$0.012* \\
+               & SAGE $-$ XGB   & $-$0.002  & $-$0.007 \\
+    \midrule
+    GAT        & gate $-$ GAT   & $-$0.005* & $-$0.006 \\
+               & gate $-$ MLP   & $+$0.001  & $-$0.000 \\
+               & gate $-$ XGB   & $-$0.009* & $-$0.028* \\
+               & GAT $-$ XGB    & $-$0.004  & $-$0.021* \\
+    \midrule
+    DegFairGNN & gate $-$ DegFair & $-$0.003 & $-$0.004 \\
+               & gate $-$ MLP   & $+$0.004* & $+$0.002 \\
+               & gate $-$ XGB   & $-$0.006* & $-$0.025* \\
+               & DegFair $-$ XGB & $-$0.004 & $-$0.020* \\
+    \bottomrule
+  \end{tabular}
+\end{table}

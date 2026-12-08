@@ -1,0 +1,26 @@
+\section{Discussion}
+\label{sec:discussion}
+
+\paragraph{Where is the unfairness introduced?}
+No single stage causes the harm. (i) \emph{Data and cutoff}: the gap in miss rates exists without any graph (MLP: 10.0\% vs.\ 31.7\%) because groups differ in base rates and share one cutoff. This is not graph-attributable, and \dg{} removes it. (ii) \emph{Construction}: a graph alone harms no one (XGBoost ignores it and shows no effect), but construction decides who is surrounded by healthier neighbors and how much those neighbors weigh. (iii) \emph{Message passing}: on the same graph, GCN, GAT and NIFTY do very different amounts of harm, and mismatch predicts the shift in every pair. (iv) \emph{Fairness objectives}: equalizing groups adds a second source of harm by lowering the higher-risk group's scores.
+
+\subsection{Limitations}
+\label{sec:disc-limitations}
+The gate is evaluated on one clinical dataset, from a single academic center and sampled to 12,000 patients. Validation chose $q=1$ in 6 of 15 runs for GAT and 9 of 15 for DegFairGNN, and $q$ varies widely across runs (Appendix~\ref{app:seeds}), so it is unstable with small validation sets. Mismatch explains less of GraphSAGE's harm, because GraphSAGE keeps a patient's own representation separate, and it cannot help isolated patients. Some harm remains after gating (low-degree \dg{} $+0.001$ to $+0.009$). All results use one cutoff at 80\% sensitivity. And on this task the graph does not beat a strong tabular model, so our conclusions concern settings where a graph model is used anyway.
+
+\subsection{Threats to validity}
+\label{sec:disc-threats}
+\paragraph{Internal.} \dg{} attributes harm to the graph only if the reference differs from the GNN only in message passing. Our MLP is matched in architecture and training, but two runs never differ in one factor alone, and the logistic-regression result ($+0.026$) shows that unmatched models can differ as much as GAT. We therefore average over 3 seeds and 5 splits and rest the attribution on the mechanism evidence too: score shifts track mismatch in 60 of 60 pairs, and harmed patients have healthier neighbors. Our own first mismatch measure doubled the effect. The ablation caught it.
+\paragraph{Construct.} The label is coded readmission or death within 30 days. It does not separate avoidable from unavoidable readmissions, and readmissions to other hospitals are unobserved. Degree groups depend on the construction, which is why we also report the group-free mismatch analysis.
+\todo{Partner (optional): one sentence on what coded features miss clinically.}
+\paragraph{External and conclusion.} One hospital system and one outcome, with two non-clinical datasets as a check. The fair-GNN methods were adapted to degree groups, but their accuracy cost persists in their original demographic setups (Tables~\ref{tab:other} and~\ref{tab:paper-setup}). Mechanism and construction analyses use one seed, which falls inside the range of the other two.
+
+\paragraph{How the gated system could fail.} Table~\ref{tab:threats} gives a threat analysis. A graph rebuilt differently moves the harmed group, but mismatch has the same meaning on any graph (tested on ten). Fake or wrong edges that give a sick patient healthy neighbors raise their mismatch, so the gate should switch them (not tested). Drift in the no-graph model degrades both mismatch and the fallback, so the gate needs monitoring. One failure we found and fixed ourselves: the class-weighted models' scores were on different scales (ECE 0.22--0.27 before calibration, about 0.02 after; Table~\ref{tab:calibration}), so a single cutoff over the two models routed patients by which model scored them. Calibrating both models first removed the problem.
+
+\subsection{Lessons learned}
+\label{sec:disc-lessons}
+(1) \emph{Gap metrics can improve while harm grows.} When groups differ in base rates, closing a gap can mean failing the higher-risk group, so audits should compare each group with what it would get without the design choice. (2) \emph{The reference must be matched}; an unmatched baseline can show as much ``harm'' as the GNN. (3) \emph{Target the mechanism, not a proxy group}: degree stood in for exposure to healthier neighbors and broke when the construction changed, while mismatch did not. (4) \emph{Check your own effect for artifacts}: our first analysis overstated the effect about 2$\times$. (5) \emph{Ask whether the graph is needed}: the cheapest way to avoid graph-attributable harm is to use no graph when it adds no accuracy.
+
+\subsection{Future directions}
+\label{sec:disc-future}
+A \emph{do-no-harm training objective} could penalize a GNN only when a group's miss rate exceeds its matched no-graph model's, instead of pushing groups toward parity. \emph{Mismatch-aware message passing} could down-weight neighbor messages by mismatch, a soft gate inside the architecture. Next steps also include testing the gate against corrupted edges, a factorial analysis of construction $\times$ model to split the harm between stages, and validation on other hospitals and outcomes, including whether structural groups overlap with demographic ones.

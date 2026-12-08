@@ -15,7 +15,8 @@ Models (all see the same input features; demographics are never inputs):
 The GNNs and the MLP share hidden size, depth, dropout, and the output head, so the
 only difference between them is message passing.
 
-Mitigations (ported from the authors' public code to this PyG setup, same width/depth/head):
+Mitigations (external baselines, ported from the authors' public code to this PyG setup,
+same width/depth/head; the ported code lives in src/third_party/ with links and citations):
     degfair  DegFairGNN (Liu et al., AAAI 2023; github.com/ntkien1904/DegFairGNN), GCN base.
              Degree-conditioned debiasing term in each layer, plus a loss that pulls the
              mean output of low- and high-degree training nodes together.
@@ -47,6 +48,7 @@ import argparse
 import json
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -56,7 +58,8 @@ import torch.nn.functional as F
 import yaml
 from sklearn.metrics import roc_auc_score
 from torch_geometric.nn import GATConv, GCNConv, SAGEConv
-from torch_geometric.utils import dropout_edge
+
+from third_party import BUILDERS
 
 GNN_MODELS = {"gcn", "sage", "gat"}
 
@@ -101,106 +104,6 @@ class Net(nn.Module):
         return self.head(self.embed(x, edge_index, edge_weight)).squeeze(-1)
 
 
-class DegFairLayer(nn.Module):
-    """DegFairGNN layer, GCN base: mean aggregation over neighbors and self, plus a
-    debiasing term conditioned on node degree. Low-degree nodes (degree < k * mean degree)
-    get a learned neighborhood supplement; high-degree nodes get a learned removal.
-    Returns the layer output and the two regularizers (L_b, L_film) on `idx` nodes."""
-
-    def __init__(self, in_dim, out_dim, max_degree, dim_d, omega, k):
-        super().__init__()
-        self.omega, self.k, self.scale = omega, k, dim_d ** 0.5
-        self.weight = nn.Linear(in_dim, out_dim)
-        self.W_gamma = nn.Parameter(torch.rand(dim_d, out_dim))
-        self.W_beta = nn.Parameter(torch.rand(dim_d, out_dim))
-        self.b_gamma = nn.Parameter(torch.rand(1, out_dim))
-        self.b_beta = nn.Parameter(torch.rand(1, out_dim))
-        self.W_add = nn.Linear(out_dim, out_dim, bias=False)
-        self.W_rev = nn.Linear(out_dim, out_dim, bias=False)
-        # Sinusoidal encoding of the integer degree, 0..max_degree.
-        pos = np.arange(max_degree + 1)[:, None]
-        pe = pos / np.power(10000, (np.arange(dim_d) - np.arange(dim_d) % 2) / dim_d)
-        pe[:, 0::2], pe[:, 1::2] = np.sin(pe[:, 0::2]), np.cos(pe[:, 1::2])
-        self.register_buffer("pe", torch.tensor(pe, dtype=torch.float32))
-
-    def forward(self, x, adj, degree, idx):
-        h = self.weight(x) * self.scale
-        m = self.pe[degree]
-        gamma = F.leaky_relu(m @ self.W_gamma + self.b_gamma)
-        beta = F.leaky_relu(m @ self.W_beta + self.b_beta)
-
-        d = degree.float().unsqueeze(-1)
-        nbr = torch.sparse.mm(adj, h)
-        nbr_mean = nbr / d.clamp(min=1)
-        b_add = (gamma + 1) * self.W_add(nbr_mean) + beta
-        b_rev = (gamma + 1) * self.W_rev(nbr_mean) + beta
-        low = (d < self.k * d.mean()).float()
-
-        L_b = ((low * b_add)[idx].norm(dim=1).sum()
-               + ((1 - low) * b_rev)[idx].norm(dim=1).sum()) / len(idx)
-        L_film = (gamma[idx].norm(dim=1).sum() + beta[idx].norm(dim=1).sum()) / len(idx)
-
-        bias = self.omega * (low * b_add - (1 - low) * b_rev)
-        out = (nbr + h + bias) / (d + 1)
-        return F.leaky_relu(out), L_b, L_film
-
-
-class DegFairNet(nn.Module):
-    def __init__(self, in_dim, hidden, dropout, max_degree, dim_d, omega, k):
-        super().__init__()
-        self.dropout = dropout
-        self.l1 = DegFairLayer(in_dim, hidden, max_degree, dim_d, omega, k)
-        self.l2 = DegFairLayer(hidden, hidden, max_degree, dim_d, omega, k)
-        self.head = nn.Linear(hidden, 1)
-
-    def forward(self, x, adj, degree, idx):
-        reg = 0.0
-        for layer in (self.l1, self.l2):
-            x, L_b, L_film = layer(x, adj, degree, idx)
-            x = F.dropout(x, self.dropout, self.training)
-            reg = reg + L_b + L_film
-        return self.head(x).squeeze(-1), reg
-
-
-class FairGNN(nn.Module):
-    """gcn backbone (identical to the baseline) plus an adversary on its embedding."""
-
-    def __init__(self, in_dim, hidden, dropout):
-        super().__init__()
-        self.gnn = Net("gcn", in_dim, hidden, dropout)
-        self.adv = nn.Linear(hidden, 1)
-
-
-class Nifty(nn.Module):
-    """gcn backbone with spectrally normalized (Lipschitz-bounded) layers and head, plus
-    the projector and predictor used for the siamese similarity loss."""
-
-    def __init__(self, in_dim, hidden, dropout, proj_hidden):
-        super().__init__()
-        sn = nn.utils.spectral_norm
-        self.gnn = Net("gcn", in_dim, hidden, dropout)
-        # PyG's Linear has its own state_dict handling that breaks spectral_norm's hooks.
-        for conv in (self.gnn.l1, self.gnn.l2):
-            lin = nn.Linear(conv.lin.in_channels, conv.lin.out_channels, bias=False)
-            nn.init.xavier_uniform_(lin.weight)
-            conv.lin = sn(lin)
-        sn(self.gnn.head)
-        self.projection = nn.Sequential(
-            sn(nn.Linear(hidden, proj_hidden)), nn.BatchNorm1d(proj_hidden), nn.ReLU(),
-            sn(nn.Linear(proj_hidden, hidden)), nn.BatchNorm1d(hidden))
-        self.prediction = nn.Sequential(
-            sn(nn.Linear(hidden, hidden)), nn.BatchNorm1d(hidden), nn.ReLU(),
-            sn(nn.Linear(hidden, hidden)))
-
-
-def perturb_features(x, p):
-    """Add one N(0, 1) draw to a random p-fraction of feature columns."""
-    cols = torch.rand(x.shape[1], device=x.device) < p
-    x = x.clone()
-    x[:, cols] += torch.randn(1, device=x.device)
-    return x
-
-
 def safe_auroc(y, s):
     return float(roc_auc_score(y, s)) if len(np.unique(y)) == 2 else float("nan")
 
@@ -243,100 +146,11 @@ def train_torch(kind, X, y, edge_index, edge_weight, sens, masks, args, device):
     def cls_loss(logits):
         return F.binary_cross_entropy_with_logits(logits[tr], y_t[tr], pos_weight=pos_weight)
 
-    if kind == "degfair":
-        n = len(y)
-        degree = torch.bincount(ei[0], minlength=n)
-        adj = torch.sparse_coo_tensor(ei, torch.ones(ei.shape[1], device=device), (n, n))
-        idx = torch.nonzero(tr).squeeze(-1)
-        train_low = degree[idx] < degree[idx].float().mean()
-        model = DegFairNet(X.shape[1], args.hidden, args.dropout, int(degree.max()),
-                           args.degfair_dim_d, args.degfair_omega, args.degfair_k).to(device)
-        opt = torch.optim.Adam(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
-
-        def step():
-            opt.zero_grad()
-            logits, reg = model(x_t, adj, degree, idx)
-            # Mean class log-probabilities of low- vs. high-degree training nodes.
-            logp = torch.stack([F.logsigmoid(-logits), F.logsigmoid(logits)], 1)[idx]
-            sp_loss = (F.mse_loss(logp[train_low].mean(0), logp[~train_low].mean(0))
-                       if train_low.any() and (~train_low).any() else 0.0)
-            loss = cls_loss(logits) + args.degfair_wf * sp_loss + args.degfair_wb * reg
-            loss.backward()
-            opt.step()
-
-        predict = lambda: model(x_t, adj, degree, idx)[0]
-        return fit(model, step, predict, y, masks, args)
-
-    if kind == "fairgnn":
-        s_t = torch.tensor(sens, dtype=torch.float32, device=device)
-        model = FairGNN(X.shape[1], args.hidden, args.dropout).to(device)
-        opt_g = torch.optim.Adam(model.gnn.parameters(), lr=args.lr,
-                                 weight_decay=args.weight_decay)
-        opt_a = torch.optim.Adam(model.adv.parameters(), lr=args.lr,
-                                 weight_decay=args.weight_decay)
-
-        def step():
-            model.adv.requires_grad_(False)
-            opt_g.zero_grad()
-            h = model.gnn.embed(x_t, ei, ew)
-            logits = model.gnn.head(h).squeeze(-1)
-            p = torch.sigmoid(logits)
-            cov = torch.abs(torch.mean((s_t - s_t.mean()) * (p - p.mean())))
-            adv_loss = F.binary_cross_entropy_with_logits(model.adv(h).squeeze(-1), s_t)
-            loss = cls_loss(logits) + args.fairgnn_alpha * cov - args.fairgnn_beta * adv_loss
-            loss.backward()
-            opt_g.step()
-
-            model.adv.requires_grad_(True)
-            opt_a.zero_grad()
-            a_loss = F.binary_cross_entropy_with_logits(model.adv(h.detach()).squeeze(-1), s_t)
-            a_loss.backward()
-            opt_a.step()
-
-        predict = lambda: model.gnn(x_t, ei, ew)
-        return fit(model, step, predict, y, masks, args)
-
-    if kind == "nifty":
-        model = Nifty(X.shape[1], args.hidden, args.dropout, args.nifty_proj_hidden).to(device)
-        g = model.gnn
-        opt_sim = torch.optim.Adam(
-            [*g.l1.parameters(), *g.l2.parameters(), *model.projection.parameters(),
-             *model.prediction.parameters()], lr=args.lr, weight_decay=args.weight_decay)
-        opt_cls = torch.optim.Adam(
-            [*g.l1.parameters(), *g.l2.parameters(), *g.head.parameters()],
-            lr=args.lr, weight_decay=args.weight_decay)
-        sim = args.nifty_sim_coeff
-
-        def view(counterfactual=False):
-            e, keep = dropout_edge(ei, p=args.nifty_drop_edge)
-            x = perturb_features(x_t, args.nifty_drop_feature)
-            if counterfactual:
-                # NIFTY's counterfactual view: flip the sensitive attribute (last column).
-                # perturb_features may have shifted that column, so rebuild it from x_t.
-                x = x.clone()
-                x[:, -1] = 1.0 - x_t[:, -1]
-            return x, e, ew[keep]
-
-        def neg_cos(a, b):
-            return -F.cosine_similarity(a[tr], b[tr].detach(), dim=-1).mean()
-
-        def step():
-            # Original NIFTY (sensitive attribute is an input): one perturbed view and one
-            # counterfactual view. Our adaptation (no sensitive input): two perturbed views.
-            v1, v2 = view(), view(counterfactual=args.sens_input)
-            opt_sim.zero_grad()
-            z1, z2 = g.embed(*v1), g.embed(*v2)
-            p1, p2 = model.projection(z1), model.projection(z2)
-            h1, h2 = model.prediction(p1), model.prediction(p2)
-            (sim * (neg_cos(h1, p2) + neg_cos(h2, p1)) / 2).backward()
-            opt_sim.step()
-
-            opt_cls.zero_grad()
-            c1, c2 = g(*v1), g(*v2)
-            ((1 - sim) * (cls_loss(c1) + cls_loss(c2)) / 2).backward()
-            opt_cls.step()
-
-        predict = lambda: g(x_t, ei, ew)
+    if kind in BUILDERS:
+        # Fairness-aware baselines, ported from the authors' code: see src/third_party/.
+        ctx = SimpleNamespace(X=X, y=y, sens=sens, x_t=x_t, y_t=y_t, ei=ei, ew=ew, tr=tr,
+                              cls_loss=cls_loss, args=args, device=device, Net=Net)
+        model, step, predict = BUILDERS[kind](ctx)
         return fit(model, step, predict, y, masks, args)
 
     model = Net(kind, X.shape[1], args.hidden, args.dropout).to(device)

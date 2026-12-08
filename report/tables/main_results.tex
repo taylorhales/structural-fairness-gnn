@@ -1,0 +1,31 @@
+%% Main results, MIMIC-IV, kNN graph (k = 10), 15 runs (5 splits x 3 seeds). Source: results/final/seeds/summary.md
+\begin{table}[t]
+  \caption{Main results on MIMIC-IV (kNN graph, $k=10$), mean over 15 runs (s.d.\ for AUROC and \dg{}). \dg{} and high-mismatch $\Delta$ are against the matched MLP; positive means more missed readmissions than the MLP. ``Runs $>0$'': runs with positive low-degree \dg{}. ``$q{=}1$'': runs in which the gate fell back to the MLP for everyone. Specificity is at exactly 80\% test sensitivity.}
+  \label{tab:main}
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{@{}lccclcc@{}}
+    \toprule
+    Model & AUROC & AUPRC & Spec.\ @80\% & Low-degree \dg{} (runs $>0$) & High-mismatch $\Delta$ & $q{=}1$ \\
+    \midrule
+    \multicolumn{7}{@{}l}{\emph{No graph}} \\
+    Logistic regression & 0.713 $\pm$ .007 & 0.503 & 0.444 & $+$0.026 $\pm$ .012 (15/15) & $-$0.005 & \\
+    MLP (reference)     & 0.715 $\pm$ .009 & 0.497 & 0.451 & 0 & 0 & \\
+    XGBoost             & \textbf{0.726} $\pm$ .008 & \textbf{0.522} & 0.479 & $+$0.003 $\pm$ .012 (9/15) & $-$0.026 & \\
+    \multicolumn{7}{@{}l}{\emph{Vanilla GNNs}} \\
+    GCN                 & 0.725 $\pm$ .005 & 0.503 & \textbf{0.481} & $+$0.009 $\pm$ .014 (13/15) & $+$0.036 & \\
+    \quad + gate (ours) & 0.719 $\pm$ .011 & 0.502 & 0.463 & $+$0.002 $\pm$ .011 (6/15) & $+$0.013 & 6/15 \\
+    GraphSAGE           & \textbf{0.726} $\pm$ .006 & 0.513 & 0.477 & $+$0.009 $\pm$ .012 (11/15) & $+$0.025 & \\
+    \quad + gate (ours) & 0.720 $\pm$ .011 & 0.504 & 0.464 & $+$0.001 $\pm$ .008 (7/15) & $+$0.012 & 3/15 \\
+    GAT                 & 0.722 $\pm$ .006 & 0.502 & 0.473 & $+$0.030 $\pm$ .020 (13/15) & $+$0.050 & \\
+    \quad + gate (ours) & 0.717 $\pm$ .010 & 0.498 & 0.456 & $+$0.006 $\pm$ .011 (6/15) & $+$0.012 & 6/15 \\
+    \multicolumn{7}{@{}l}{\emph{State-of-the-art fair GNNs}} \\
+    DegFairGNN          & 0.721 $\pm$ .007 & 0.500 & 0.473 & $+$0.031 $\pm$ .017 (15/15) & $+$0.048 & \\
+    \quad + gate (ours) & 0.716 $\pm$ .010 & 0.498 & 0.456 & $+$0.009 $\pm$ .012 (6/15) & $+$0.012 & 9/15 \\
+    FairGNN             & 0.671 $\pm$ .019 & 0.392 & 0.407 & $+$0.045 $\pm$ .036 (14/15) & $+$0.095 & \\
+    \quad + gate (ours) & 0.714 $\pm$ .009 & 0.497 & 0.449 & $+$0.001 $\pm$ .005 (1/15) & $+$0.001 & 14/15 \\
+    NIFTY               & 0.685 $\pm$ .011 & 0.406 & 0.413 & $+$0.037 $\pm$ .013 (15/15) & $+$0.068 & \\
+    \quad + gate (ours) & 0.714 $\pm$ .009 & 0.497 & 0.449 & $+$0.001 $\pm$ .004 (1/15) & $+$0.001 & 14/15 \\
+    \bottomrule
+  \end{tabular}
+\end{table}

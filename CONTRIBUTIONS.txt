@@ -1,0 +1,53 @@
+CONTRIBUTIONS
+Structural Fairness in Graph-Based Clinical Risk Prediction
+CSDS 447 Responsible AI Engineering, Case Western Reserve University, Fall 2026
+
+Team: Taylor Hales and Wiam Skakri
+
+
+Taylor Hales
+
+Project design
+  - Research question, the structural-fairness property, and the Delta_g audit (graph-
+    attributable disparity against a matched no-graph model).
+  - The neighborhood-mismatch mechanism and the mismatch-gated fallback (our method).
+Implementation
+  - Data pipeline: cohort, labels, features and patient-level splits (src/cohort.py); graph
+    construction and the 10-graph construction sweep (src/graph.py); training of the vanilla
+    baselines and GNNs (src/train.py); fairness audit (src/evaluate.py).
+  - Analysis: mechanism, group-free comparison, gate and trade-off (src/mechanism.py);
+    accuracy metrics with bootstrap CIs and calibration (src/metrics.py, src/common.py); seed
+    robustness (src/seeds_summary.py); sweep, harm and "why" analyses (src/sweep_summary.py,
+    src/harm_analysis.py, src/why_analysis.py); German credit / Credit / Bail benchmarks
+    (src/german.py, src/benchmarks.py); result aggregation (src/aggregate.py); key numbers
+    and the one-command results script (src/key_numbers.py, scripts/make_report_results.sh).
+  - Integration of the three external baselines into the shared training loop, with
+    attribution (src/third_party/).
+  - Environment and reproducibility: setup script, SLURM jobs, quick demo, README.
+Experiments
+  - All cluster runs: 10 graph constructions, 5 splits x 3 seeds, robustness checks
+    (mismatch model, calibration), other datasets and the papers' original setups.
+Report and presentations
+  - Writing of the final report; figures and tables (report/); demo and final slides.
+  - Literature review.
+
+
+Wiam Skakri
+
+Implementation
+  - Initial ports of the three fairness-aware baselines: DegFairGNN, FairGNN and the adapted
+    NIFTY ("mitigations" branch; now in src/third_party/).
+  - First script to combine fairness audits across the 5 splits (src/report.py on the
+    "report-across-splits" branch; replaced later by src/aggregate.py).
+  - Environment and reproducibility: setup script, SLURM jobs, quick demo, README.
+Data
+  - Obtained credentialed PhysioNet access to the full MIMIC-IV dataset.
+Project design
+  - Helped outline the pipeline requirements and the project's parameters.
+  - Helped with the final phases of the gated fallback and the project report.
+  - Writing the final report; figures and tables (report/); demo and final slides.
+  - Literature review.
+
+
+Shared
+  - Project outline and requirements, literature review, and review of results.

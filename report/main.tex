@@ -1,0 +1,66 @@
+\documentclass[acmsmall]{acmart}
+
+\AtBeginDocument{%
+  \providecommand\BibTeX{{%
+    Bib\TeX}}}
+
+\copyrightyear{2026}
+\acmYear{2026}
+\acmDOI{XXXXXXX.XXXXXXX}
+\setcopyright{none}
+
+\acmJournal{JACM}
+\acmVolume{1}
+\acmNumber{1}
+\acmArticle{1}
+\acmMonth{12}
+
+
+\acmConference[CSDS 447]{Final Report}{2026}{Case Western Reserve University}
+\acmISBN{}
+
+\usepackage{lipsum}
+\let\dg\relax
+\let\FNR\relax
+\newcommand{\dg}{\ensuremath{\Delta_g}}
+\newcommand{\FNR}{\mathrm{FNR}}
+\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
+\begin{document}
+\title{Structural Fairness in Graph-Based Clinical Risk Prediction}
+
+\keywords{Responsible AI, graph neural networks, algorithmic fairness, degree bias, clinical risk prediction, hospital readmission}
+
+
+\author{XXXX}
+\email{XXXX}
+\affiliation{%
+  \institution{Case Western Reserve University}
+  \city{Cleveland, OH}
+  \country{USA}
+}
+
+\author{XXX}
+\email{XXX}
+\affiliation{%
+  \institution{Case Western Reserve University}
+  \city{Cleveland, OH}
+  \country{USA}
+}
+
+\input{abstract}
+\maketitle
+\input{01-introduction}
+\input{02-related-work}
+\input{03-methodology}
+\input{04-evaluation-setup}
+\input{05-results}
+\input{06-discussion}
+\input{07-conclusion}
+
+\bibliographystyle{ACM-Reference-Format}
+\bibliography{refs}
+
+\appendix
+\input{08-appendix}
+
+\end{document}

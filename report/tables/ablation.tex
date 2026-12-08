@@ -1,0 +1,21 @@
+%% How mismatch is measured. High-mismatch Delta, kNN graph, seed 0. Sources: results/final/mechanism/, results/final/robustness/ (summarized in results/final/KEY_NUMBERS.md, section 4)
+\begin{table}[!ht]
+  \caption{High-mismatch $\Delta$ depends on which no-graph model measures mismatch. Using the reference MLP itself double-counts its errors and roughly doubles the effect; an independent model (XGBoost, main setting) or logistic regression gives similar, smaller values. kNN graph, seed 0, 5 splits.}
+  \label{tab:ablation}
+  \small
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{@{}lcccc@{}}
+    \toprule
+    & \multicolumn{3}{c}{Calibrated} & Uncalibrated \\
+    \cmidrule(lr){2-4}\cmidrule(lr){5-5}
+    Model & XGBoost (main) & MLP & Log.\ reg. & XGBoost \\
+    \midrule
+    GCN        & $+$0.033 & $+$0.065 & $+$0.040 & $+$0.033 \\
+    GraphSAGE  & $+$0.024 & $+$0.049 & $+$0.023 & $+$0.021 \\
+    GAT        & $+$0.046 & $+$0.085 & $+$0.052 & $+$0.046 \\
+    DegFairGNN & $+$0.045 & $+$0.075 & $+$0.046 & $+$0.044 \\
+    FairGNN    & $+$0.072 & $+$0.110 & $+$0.086 & $+$0.076 \\
+    NIFTY      & $+$0.067 & $+$0.102 & $+$0.081 & $+$0.072 \\
+    \bottomrule
+  \end{tabular}
+\end{table}

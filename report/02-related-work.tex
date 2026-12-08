@@ -1,0 +1,32 @@
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{Graph models for clinical prediction.}
+Tang et al.~\cite{tang2023mmstgnn} predict 30-day readmission with a multimodal spatiotemporal GNN over a MIMIC-IV patient-similarity graph and compare it with tabular baselines, evaluating accuracy at 80\% sensitivity. They do not ask whether linking patients changes who is missed. We adopt their task and operating point, their global top-$\kappa$ graph as one condition of our sweep, and their XGBoost baseline.
+
+\paragraph{Degree bias in GNNs.}
+GNNs often perform worse on low-degree nodes. Subramonian et al.~\cite{subramonian2024degree} trace this degree bias in message-passing GNNs to properties of a node's neighbors such as homophily. Tail-GNN~\cite{liu2021tailgnn} and RawlsGCN~\cite{kang2022rawlsgcn} improve low-degree accuracy, and DegFairGNN~\cite{liu2023degfair} adds an objective that treats low- and high-degree nodes alike. These works measure \emph{raw} gaps between degree groups. We instead compare each GNN with the same model without the graph, because clinical groups differ in base rates. We also find that the harmed group moves with the graph construction while neighborhood mismatch, close to the neighbor homophily that Subramonian et al.\ identify, remains the common factor.
+
+\paragraph{Fairness-aware GNNs.}
+FairGNN~\cite{dai2021fairgnn} uses an adversary to remove sensitive information from node representations. NIFTY~\cite{agarwal2021nifty} regularizes representations to be stable under perturbed graphs and attributes. Both target demographic attributes. We adapt them to degree groups and also run them in their original setups. In our adaptation, all three mitigation methods narrow group gaps partly by lowering the higher-risk group's scores (\S\ref{sec:res-gate}). For a follow-up program, which needs to find high-risk patients, that is the wrong direction.
+
+\paragraph{Fairness without harm, and fallback models.}
+Ustun et al.~\cite{ustun2019fairness} argue that in medicine a modeling choice should leave each group no worse off than a pooled baseline (``do no harm''). We apply the same idea with the model without the graph as the baseline and groups defined by graph structure. We measure harm through false-negative rates, in the spirit of equality of opportunity~\cite{hardt2016equality}. Hybrid recommender systems fall back to simpler predictions when graph signals are unreliable~\cite{burke2002hybrid}. Our gate uses the same switching idea, triggered by a measured cause of harm rather than by a lack of data. Table~\ref{tab:related} summarizes the differences.
+
+\begin{table}[t]
+  \caption{How this work differs from the closest prior work.}
+  \label{tab:related}
+  \small
+  \begin{tabular}{@{}lccccc@{}}
+    \toprule
+    & Harm vs.\ no graph & Explains cause & No group labels & No retraining & Clinical task \\
+    \midrule
+    MM-STGNN~\cite{tang2023mmstgnn}          & -- & -- & n/a & n/a & \checkmark \\
+    Degree bias~\cite{subramonian2024degree} & -- & \checkmark & n/a & n/a & -- \\
+    DegFairGNN~\cite{liu2023degfair}         & -- & -- & -- & -- & -- \\
+    FairGNN~\cite{dai2021fairgnn}            & -- & -- & -- & -- & -- \\
+    NIFTY~\cite{agarwal2021nifty}            & -- & -- & -- & -- & -- \\
+    \textbf{This work}                       & \checkmark & \checkmark & \checkmark & \checkmark & \checkmark \\
+    \bottomrule
+  \end{tabular}
+\end{table}

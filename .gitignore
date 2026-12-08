@@ -49,3 +49,21 @@ __pycache__/
 !results/metrics_platt/*.csv
 !results/mechanism_xgb_platt/*.csv
 !results/seeds/*.csv
+!results/final/**/*.csv
+
+# Quick demo (scripts/quick_demo.sh): open demo data, local env, and its outputs
+.venv/
+demo_data/
+configs/paths.demo.yaml
+results/quick_demo/
+
+# LaTeX build files
+report/*.aux
+report/*.log
+report/*.bbl
+report/*.blg
+report/*.out
+report/*.fls
+report/*.fdb_latexmk
+report/*.synctex.gz
+.DS_Store

@@ -1,0 +1,110 @@
+\section{Seed Stability}
+\label{app:seeds}
+\begin{table}[!ht]
+  \caption{Per-seed means over 5 splits (MIMIC-IV, kNN graph). Seed 0, used for the mechanism and construction analyses, falls inside the range of the other seeds.}
+  \label{tab:seeds}
+  \footnotesize
+  \begin{tabular}{@{}lcccccc@{}}
+    \toprule
+    & \multicolumn{3}{c}{AUROC} & \multicolumn{3}{c}{Low-degree \dg{}} \\
+    \cmidrule(lr){2-4}\cmidrule(lr){5-7}
+    Model & seed 0 & seed 1 & seed 2 & seed 0 & seed 1 & seed 2 \\
+    \midrule
+    XGBoost       & 0.726 & 0.726 & 0.725 & $-$0.001 & $+$0.001 & $+$0.010 \\
+    GCN           & 0.725 & 0.725 & 0.726 & $+$0.011 & $+$0.006 & $+$0.009 \\
+    \quad + gate  & 0.720 & 0.720 & 0.717 & $+$0.004 & $-$0.001 & $+$0.003 \\
+    GraphSAGE     & 0.725 & 0.727 & 0.726 & $+$0.009 & $+$0.007 & $+$0.011 \\
+    \quad + gate  & 0.721 & 0.719 & 0.718 & $+$0.001 & $-$0.001 & $+$0.002 \\
+    GAT           & 0.722 & 0.723 & 0.721 & $+$0.028 & $+$0.024 & $+$0.037 \\
+    \quad + gate  & 0.718 & 0.717 & 0.717 & $+$0.006 & $+$0.006 & $+$0.005 \\
+    DegFairGNN    & 0.723 & 0.718 & 0.722 & $+$0.029 & $+$0.033 & $+$0.031 \\
+    \quad + gate  & 0.720 & 0.714 & 0.713 & $+$0.012 & $+$0.010 & $+$0.004 \\
+    FairGNN       & 0.683 & 0.674 & 0.655 & $+$0.024 & $+$0.046 & $+$0.065 \\
+    NIFTY         & 0.684 & 0.685 & 0.686 & $+$0.042 & $+$0.036 & $+$0.033 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+The gate's chosen $q$ per run (seed-major): GCN 0, 1, 0.3, 0, 1, 0.2, 1, 0.3, 0.3, 1, 0.2, 0.4, 0.8, 1, 1; GraphSAGE 0, 0.3, 0.3, 0, 1, 0.3, 1, 0.3, 0.4, 0.4, 0.15, 0.3, 0.8, 0.3, 1; GAT 0.15, 1, 0.3, 0.2, 1, 0.3, 1, 0.3, 1, 1, 0.3, 0.4, 0.8, 0.4, 1; DegFairGNN 0.15, 1, 0.3, 0.05, 1, 0.3, 1, 0.8, 1, 1, 0.3, 1, 1, 1, 1.
+
+\section{Supplementary Tables}
+\label{app:supp}
+Tables~\ref{tab:construction}--\ref{tab:who} give the full numbers behind Sections~\ref{sec:results} and~\ref{sec:discussion}.
+
+\input{tables/construction}
+
+\input{tables/ablation}
+
+\input{tables/ci}
+
+\input{tables/why}
+\input{tables/other_datasets}
+\begin{table}[!ht]
+  \caption{AUROC when FairGNN and NIFTY protect the sensitive attribute used in their original papers (5 runs, seed 0). They cost 2--10 AUROC points against the MLP.}
+  \label{tab:paper-setup}
+  \footnotesize
+  \begin{tabular}{@{}llccc@{}}
+    \toprule
+    Dataset & Attribute & MLP & FairGNN & NIFTY \\
+    \midrule
+    MIMIC-IV      & race & 0.716 & 0.676 & 0.694 \\
+    German credit & sex  & 0.706 & 0.607 & 0.608 \\
+    Credit        & age  & 0.765 & 0.737 & 0.745 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+On the datasets in Table~\ref{tab:other}, harm depends on the data: on Credit, low-degree clients are the lower-risk group (74\% vs.\ 83\% positive). We excluded the Bail dataset because its graph leaks the label: GNNs reach 0.93--0.95 AUROC there, against 0.69 for the MLP and XGBoost.
+
+\begin{table}[!ht]
+  \caption{ECE and Brier score before and after Platt scaling fitted on validation (MIMIC-IV, seed 0). Class-weighted training inflates scores; logistic regression is not class-weighted.}
+  \label{tab:calibration}
+  \footnotesize
+  \begin{tabular}{@{}lcc@{}}
+    \toprule
+    Model & ECE: raw $\to$ Platt & Brier: raw $\to$ Platt \\
+    \midrule
+    Logistic regression & 0.017 $\to$ 0.021 & 0.154 $\to$ 0.154 \\
+    MLP                 & 0.224 $\to$ 0.019 & 0.210 $\to$ 0.155 \\
+    XGBoost             & 0.216 $\to$ 0.021 & 0.200 $\to$ 0.151 \\
+    GCN                 & 0.232 $\to$ 0.019 & 0.211 $\to$ 0.153 \\
+    GraphSAGE           & 0.231 $\to$ 0.018 & 0.211 $\to$ 0.152 \\
+    GAT                 & 0.220 $\to$ 0.019 & 0.207 $\to$ 0.154 \\
+    DegFairGNN          & 0.221 $\to$ 0.020 & 0.206 $\to$ 0.154 \\
+    FairGNN             & 0.270 $\to$ 0.026 & 0.249 $\to$ 0.166 \\
+    NIFTY               & 0.233 $\to$ 0.023 & 0.220 $\to$ 0.165 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{table}[!ht]
+  \caption{How the deployed gated system could fail. ``Tested'', ``fixed'' and ``observed'' refer to our MIMIC-IV experiments.}
+  \label{tab:threats}
+  \footnotesize
+  \begin{tabular}{@{}p{0.2\textwidth}p{0.3\textwidth}p{0.3\textwidth}l@{}}
+    \toprule
+    Threat & Effect & Mitigation & Status \\
+    \midrule
+    Graph rebuilt differently & Harmed group moves between degree groups & Mismatch has the same meaning on any graph & Tested \\
+    Fake or wrong edges & A healthy-looking neighbor drags a sick patient down & This raises the patient's mismatch, so the gate switches them & Not tested \\
+    No-graph model drifts & Mismatch and the fallback both degrade & Monitor calibration; re-pick $q$ after retraining & Not tested \\
+    Scores on different scales & One cutoff over two models misroutes patients & Platt-calibrate both models first & Fixed \\
+    Small validation set & $q$ swings between 0 and 1 & Fix $q$ near 0.3 from the trade-off curve & Observed \\
+    Sensitive data & None needed at prediction time & -- & By design \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{table}[!ht]
+  \caption{Principal-diagnosis body systems over-represented among low-degree readmitted patients harmed by GAT (missed by GAT, caught by the MLP), relative to all low-degree readmitted test patients. Seed 0, 5 splits pooled; categories with fewer than 10 harmed patients suppressed.}
+  \label{tab:who}
+  \footnotesize
+  \begin{tabular}{@{}lccc@{}}
+    \toprule
+    Body system & Harmed $n$ (share) & Reference share & Enrichment \\
+    \midrule
+    Respiratory      & 12 (10.0\%) & 6.2\%  & 1.61$\times$ \\
+    Circulatory      & 36 (30.0\%) & 19.2\% & 1.56$\times$ \\
+    Injury/poisoning & 19 (15.8\%) & 10.7\% & 1.47$\times$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+For any coded diagnosis, the most enriched ICD-10 categories among GAT-harmed patients were low back pain (M54, 1.84$\times$), asthma (J45, 1.64$\times$), essential hypertension (I10, 1.38$\times$) and chronic ischemic heart disease (I25, 1.32$\times$).

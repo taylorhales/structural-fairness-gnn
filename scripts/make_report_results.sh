@@ -1,12 +1,13 @@
 #!/bin/bash
-# Regenerate every number, table and figure used in the final report into results/final/,
+# Regenerate every number, table and figure used in the final report into results/final/
+# (figures into report/figures/),
 # with one fixed set of settings:
 #   baseline graph clinical_knn10, 5 splits; seeds 0-2 where available (seed 0 elsewhere);
 #   mismatch from XGBoost scores; Platt calibration fitted on validation; gate q chosen on
 #   validation (tolerance 0.005); threshold at 80% validation sensitivity.
 # Reads only saved predictions and audits: no training, no GPU. Run it on a compute node
-# (srun), not a login node. Takes roughly 20-40 minutes, most of it the bootstrap and the
-# 10-graph mechanism runs.
+# (srun), not a login node. Takes about 7 minutes on the Markov cluster (measured), most of it
+# the bootstrap and the 10-graph mechanism runs.
 #
 # Usage (from the repo root, environment active):
 #   bash scripts/make_report_results.sh               # refuses if results/final exists
@@ -22,30 +23,32 @@ mkdir -p "$OUT/robustness"
 exec > >(tee "$OUT/run_log.txt") 2>&1
 step() { echo; echo "===== [$(date +%H:%M:%S)] $*"; }
 
-step "1/11 Baseline tables, 3 seeds (aggregate.py, demo2 suite)"
+step "1/12 Baseline tables, 3 seeds (aggregate.py, demo2 suite)"
 python src/aggregate.py --suite demo2 --seeds 0,1,2 --out "$OUT/baselines"
-step "2/11 TA follow-ups: papers' setup, German credit, Credit (aggregate.py, tips suite)"
+step "2/12 TA follow-ups: papers' setup, German credit, Credit (aggregate.py, tips suite)"
 python src/aggregate.py --suite tips --out "$OUT/tips"
-step "3/11 Seed robustness, 3 seeds (seeds_summary.py)"
+step "3/12 Seed robustness, 3 seeds (seeds_summary.py)"
 python src/seeds_summary.py --seeds 0,1,2 --calibrate platt --out "$OUT/seeds"
-step "4/11 Accuracy beyond AUROC with bootstrap CIs, calibrated (metrics.py)"
+step "4/12 Accuracy beyond AUROC with bootstrap CIs, calibrated (metrics.py)"
 python src/metrics.py --calibrate platt --out "$OUT/metrics"
-step "5/11 Accuracy metrics without calibration, for the calibration comparison"
+step "5/12 Accuracy metrics without calibration, for the calibration comparison"
 python src/metrics.py --calibrate none --out "$OUT/robustness/metrics_uncalibrated"
-step "6/11 Mechanism, group-free comparison, gate, trade-off; all 10 graphs (main settings)"
+step "6/12 Mechanism, group-free comparison, gate, trade-off; all 10 graphs (main settings)"
 python src/mechanism.py --mismatch-model xgb --calibrate platt --out "$OUT/mechanism"
-step "7/11 Robustness: mismatch from the MLP and from logistic regression"
+step "7/12 Robustness: mismatch from the MLP and from logistic regression"
 python src/mechanism.py --mismatch-model mlp --calibrate platt --out "$OUT/robustness/mismatch_mlp"
 python src/mechanism.py --mismatch-model logreg --calibrate platt --out "$OUT/robustness/mismatch_logreg"
-step "8/11 Robustness: main settings without calibration"
+step "8/12 Robustness: main settings without calibration"
 python src/mechanism.py --mismatch-model xgb --out "$OUT/robustness/uncalibrated"
-step "9/11 Graph-construction sweep summary (sweep_summary.py)"
+step "9/12 Graph-construction sweep summary (sweep_summary.py)"
 python src/sweep_summary.py --out "$OUT/sweep"
-step "10/11 Why analysis: no-graph fairness, mitigations, graph signal (why_analysis.py)"
+step "10/12 Why analysis: no-graph fairness, mitigations, graph signal (why_analysis.py)"
 python src/why_analysis.py --out "$OUT/why"
 python src/harm_analysis.py --out "$OUT/harm"
-step "11/11 Key numbers (key_numbers.py)"
+step "11/12 Key numbers (key_numbers.py)"
 python src/key_numbers.py --root "$OUT"
+step "12/12 Report figures (report/make_figures.py)"
+python report/make_figures.py --root "$OUT" --out report/figures
 
 step "Privacy check"
 BAD=$(find "$OUT" -type f ! -name '*.md' ! -name '*.csv' ! -name '*.png' ! -name '*.txt' | head)

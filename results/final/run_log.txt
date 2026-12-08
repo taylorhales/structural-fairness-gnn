@@ -1,5 +1,5 @@
 
-===== [16:25:54] 1/11 Baseline tables, 3 seeds (aggregate.py, demo2 suite)
+===== [13:19:54] 1/12 Baseline tables, 3 seeds (aggregate.py, demo2 suite)
 # Main results (mean ± std over runs)
 
 Thresholds set on validation for 80% sensitivity. Gaps are max − min across groups.
@@ -87,7 +87,7 @@ Thresholds set on validation for 80% sensitivity. Gaps are max − min across gr
 
 Wrote tables and plots to results/final/baselines/
 
-===== [16:26:01] 2/11 TA follow-ups: papers' setup, German credit, Credit (aggregate.py, tips suite)
+===== [13:20:03] 2/12 TA follow-ups: papers' setup, German credit, Credit (aggregate.py, tips suite)
 # Main results (mean ± std over runs)
 
 Thresholds set on validation for 80% sensitivity. Gaps are max − min across groups.
@@ -300,7 +300,7 @@ Thresholds set on validation for 80% sensitivity. Gaps are max − min across gr
 
 Wrote tables and plots to results/final/tips/
 
-===== [16:26:08] 3/11 Seed robustness, 3 seeds (seeds_summary.py)
+===== [13:20:08] 3/12 Seed robustness, 3 seeds (seeds_summary.py)
 # Seed robustness (clinical_knn10, MIMIC-IV, test sets)
 
 Seeds 0, 1, 2 x 5 splits = 15 runs. Calibration: platt. Mismatch from XGBoost scores of the same seed. Δ columns are vs. the MLP of the same seed and split (positive = more missed readmissions than the MLP). 'Runs > 0' counts runs where low-degree Δg is positive.
@@ -389,7 +389,7 @@ Gate q per run (seed-major): DegFairGNN + gate: 0.15, 1, 0.3, 0.05, 1, 0.3, 1, 0
 
 Wrote results/final/seeds/summary.md and per_run.csv
 
-===== [16:26:17] 4/11 Accuracy beyond AUROC with bootstrap CIs, calibrated (metrics.py)
+===== [13:20:20] 4/12 Accuracy beyond AUROC with bootstrap CIs, calibrated (metrics.py)
 # Accuracy beyond AUROC (clinical_knn10, MIMIC-IV, test sets, mean ± std over 5 splits)
 
 Every model at its own validation threshold for 80% sensitivity. Precision = share of flagged admissions that were readmitted; 'flagged per caught' = admissions flagged for each readmission caught. Brier and ECE: lower is better. Gate: mismatch from XGBoost scores; q per split shown below. Calibration: platt (fitted on validation).
@@ -469,7 +469,7 @@ Cells with fewer than 10 positives or negatives in a split are left out. Sensiti
 
 Wrote tables to results/final/metrics/
 
-===== [16:27:11] 5/11 Accuracy metrics without calibration, for the calibration comparison
+===== [13:21:16] 5/12 Accuracy metrics without calibration, for the calibration comparison
 # Accuracy beyond AUROC (clinical_knn10, MIMIC-IV, test sets, mean ± std over 5 splits)
 
 Every model at its own validation threshold for 80% sensitivity. Precision = share of flagged admissions that were readmitted; 'flagged per caught' = admissions flagged for each readmission caught. Brier and ECE: lower is better. Gate: mismatch from XGBoost scores; q per split shown below. Calibration: none.
@@ -549,7 +549,7 @@ Cells with fewer than 10 positives or negatives in a split are left out. Sensiti
 
 Wrote tables to results/final/robustness/metrics_uncalibrated/
 
-===== [16:28:06] 6/11 Mechanism, group-free comparison, gate, trade-off; all 10 graphs (main settings)
+===== [13:22:15] 6/12 Mechanism, group-free comparison, gate, trade-off; all 10 graphs (main settings)
 # Mechanism: neighborhood mismatch (MIMIC-IV, test sets pooled over splits)
 
 Mismatch = own XGBoost score − neighbors' mean XGBoost score. Shift = GNN score − MLP score. Harmed = readmitted, caught by the MLP, missed by the GNN; helped = the reverse. A negative correlation means admissions that look riskier than their neighbors get pulled down.
@@ -820,7 +820,7 @@ Mismatch from XGBoost scores. Each cell: AUROC / high-mismatch Δ vs. the MLP (p
 
 Wrote tables and plot to results/final/mechanism/
 
-===== [16:29:05] 7/11 Robustness: mismatch from the MLP and from logistic regression
+===== [13:23:15] 7/12 Robustness: mismatch from the MLP and from logistic regression
 # Mechanism: neighborhood mismatch (MIMIC-IV, test sets pooled over splits)
 
 Mismatch = own MLP score − neighbors' mean MLP score. Shift = GNN score − MLP score. Harmed = readmitted, caught by the MLP, missed by the GNN; helped = the reverse. A negative correlation means admissions that look riskier than their neighbors get pulled down.
@@ -1360,7 +1360,7 @@ Mismatch from logistic regression scores. Each cell: AUROC / high-mismatch Δ vs
 
 Wrote tables and plot to results/final/robustness/mismatch_logreg/
 
-===== [16:30:58] 8/11 Robustness: main settings without calibration
+===== [13:25:10] 8/12 Robustness: main settings without calibration
 # Mechanism: neighborhood mismatch (MIMIC-IV, test sets pooled over splits)
 
 Mismatch = own XGBoost score − neighbors' mean XGBoost score. Shift = GNN score − MLP score. Harmed = readmitted, caught by the MLP, missed by the GNN; helped = the reverse. A negative correlation means admissions that look riskier than their neighbors get pulled down.
@@ -1631,7 +1631,7 @@ Mismatch from XGBoost scores. Each cell: AUROC / high-mismatch Δ vs. the MLP (p
 
 Wrote tables and plot to results/final/robustness/uncalibrated/
 
-===== [16:31:54] 9/11 Graph-construction sweep summary (sweep_summary.py)
+===== [13:26:06] 9/12 Graph-construction sweep summary (sweep_summary.py)
 # Graph-construction sweep (MIMIC-IV)
 
 Baseline: `clinical_knn10`. Each factor changes one construction choice. Low-degree = isolated or bottom tertile of weighted degree among connected admissions.
@@ -1757,7 +1757,7 @@ Mean ± std over splits. AUROC vs. MLP is paired by split. Δg columns: (splits 
 
 Wrote tables and plots to results/final/sweep/
 
-===== [16:31:59] 10/11 Why analysis: no-graph fairness, mitigations, graph signal (why_analysis.py)
+===== [13:26:10] 10/12 Why analysis: no-graph fairness, mitigations, graph signal (why_analysis.py)
 # Why the models behave as they do
 
 Structural setup (no demographic inputs), test sets, mean over 5 splits.
@@ -2038,10 +2038,14 @@ Outcomes among readmitted low-degree patients: harmed 127, helped 78, both caugh
 
 Wrote results/final/harm/clinical_knn10.md and CSVs
 
-===== [16:32:08] 11/11 Key numbers (key_numbers.py)
+===== [13:26:16] 11/12 Key numbers (key_numbers.py)
 Wrote results/final/KEY_NUMBERS.md
 
-===== [16:32:10] Privacy check
+===== [13:26:17] 12/12 Report figures (report/make_figures.py)
+Wrote teaser, harm, tertiles, gate and tradeoff (.pdf) to report/figures/
+Check against Table 2: low-degree Delta_g GAT +0.030, DegFairGNN +0.031, FairGNN +0.045, NIFTY +0.037
+
+===== [13:26:21] Privacy check
 OK: only .md, .csv, .png and .txt files, and no admission or patient ID columns.
 
-===== [16:32:10] Done. Start with results/final/KEY_NUMBERS.md
+===== [13:26:21] Done. Start with results/final/KEY_NUMBERS.md

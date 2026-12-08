@@ -96,6 +96,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", default="configs/paths.yaml")
+    ap.add_argument("--demo", action="store_true",
+                    help="use the MIMIC-IV Demo runs (quick check that the analysis runs)")
     ap.add_argument("--graphs", default=",".join(GRAPHS))
     ap.add_argument("--models", default=",".join(GNNS))
     ap.add_argument("--splits", type=int, default=5)
@@ -110,7 +112,7 @@ def main():
                     help="default results/mechanism, or results/mechanism_<model>[_<method>]")
     args = ap.parse_args()
 
-    data = Path(yaml.safe_load(open(args.config))["work_dir"]) / "full"
+    data = Path(yaml.safe_load(open(args.config))["work_dir"]) / ("demo" if args.demo else "full")
     mm = args.mismatch_model
     cal = args.calibrate
     default_out = "results/mechanism" if mm == "mlp" else f"results/mechanism_{mm}"
