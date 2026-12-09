@@ -1,0 +1,38 @@
+AI USE DISCLOSURE
+Structural Fairness in Graph-Based Clinical Risk Prediction
+CSDS 447 Responsible AI Engineering, Case Western Reserve University, Fall 2026
+
+Team: Taylor Hales and Wiam Skakri
+
+
+Wiam Skakri
+
+Tool: Claude (Anthropic), used as a chat assistant and inside the Cursor editor.
+
+Planning and writing
+  - Helped draft the outline of the report.
+  - Helped write short summaries of tables and results in the report.
+Report editing (Cursor)
+  - Checked the report against the assignment rubric and listed missing items.
+  - Drafted LaTeX for the "Beyond the CSDS 347 Requirements" subsection and its table
+    (Section 5.6), the repository link in Artifact Availability, and the description of how
+    the fair-GNN baselines were ported and adapted (Section 4). The baseline description was
+    checked against src/third_party/ and its README.
+  - Fixed LaTeX build problems (missing table inputs, text overflowing the margin) and
+    compiled the PDF.
+Repository
+  - Helped with git commands (pulling, merging branches, pushing) and removed unused
+    template and build files from report/.
+
+
+Taylor Hales
+
+  - [Taylor: describe your AI use here, or write "None."]
+
+
+How AI output was used
+  - We reviewed and edited all AI-generated text before including it, and we are
+    responsible for the final content.
+  - AI tools were not used to collect data, run experiments or produce results. Every
+    number in the report comes from our code and the saved results in results/final/.
+  - No MIMIC-IV patient-level data was shared with any AI tool.
